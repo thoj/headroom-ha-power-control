@@ -2,12 +2,331 @@
   "config": {
     "step": {
       "user": {
-        "title": "Headroom",
-        "description": "Headroom is not ready for use yet. This creates an empty entry that does nothing."
+        "title": "Set up Headroom",
+        "description": "Pick the meter entities and enter the hour budget. Typical tariff steps are {steps} kWh: the hour budget is usually the top of the step you want to stay in.",
+        "data": {
+          "power_entity": "Import power",
+          "hour_import_entity": "Hour import (optional)",
+          "month_threshold_entity": "Month threshold (optional)",
+          "month_peak_entities": "Month peaks (optional, up to 3)",
+          "budget_mode": "Budget mode",
+          "hour_budget_kwh": "Hour budget",
+          "safety_margin_kwh": "Safety margin",
+          "tariff_steps_kwh": "Tariff steps",
+          "ceiling_kwh": "Dynamic budget ceiling (optional)",
+          "notify_target": "Notification target (optional)"
+        },
+        "data_description": {
+          "power_entity": "The meter's import power, in W or kW.",
+          "hour_import_entity": "Energy imported so far this hour, in kWh or Wh. Without it, Headroom adds up the power itself.",
+          "month_threshold_entity": "The reader's tariff threshold for the month.",
+          "month_peak_entities": "The month's highest daily peaks from the reader.",
+          "hour_budget_kwh": "The most energy the home may import in one clock hour.",
+          "safety_margin_kwh": "Kept free below the hour budget.",
+          "tariff_steps_kwh": "The grid company's step limits in kWh, separated by commas.",
+          "ceiling_kwh": "In dynamic mode the budget never goes above this.",
+          "notify_target": "A notify action for warnings, for example notify.mobile_app_phone."
+        }
       }
+    },
+    "error": {
+      "bad_power_unit": "This sensor does not report W or kW.",
+      "bad_energy_unit": "This sensor does not report kWh or Wh.",
+      "too_many_peaks": "Pick at most 3 peak sensors.",
+      "invalid": "{error}"
     },
     "abort": {
       "single_instance_allowed": "Headroom is already set up."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Headroom settings",
+        "description": "Pick the meter entities and enter the hour budget. Typical tariff steps are {steps} kWh: the hour budget is usually the top of the step you want to stay in.",
+        "data": {
+          "power_entity": "Import power",
+          "hour_import_entity": "Hour import (optional)",
+          "month_threshold_entity": "Month threshold (optional)",
+          "month_peak_entities": "Month peaks (optional, up to 3)",
+          "budget_mode": "Budget mode",
+          "hour_budget_kwh": "Hour budget",
+          "safety_margin_kwh": "Safety margin",
+          "tariff_steps_kwh": "Tariff steps",
+          "ceiling_kwh": "Dynamic budget ceiling (optional)",
+          "notify_target": "Notification target (optional)",
+          "dry_run": "Dry run",
+          "shed_after_pause": "Shed loads only after chargers are paused",
+          "at_risk_first": "Cars that may miss their deadline go first",
+          "safety_net": "Circuit safety net",
+          "offline_limit_a": "Offline limit (optional)",
+          "window_minutes": "Budget window"
+        },
+        "data_description": {
+          "power_entity": "The meter's import power, in W or kW.",
+          "hour_import_entity": "Energy imported so far this hour, in kWh or Wh. Without it, Headroom adds up the power itself.",
+          "month_threshold_entity": "The reader's tariff threshold for the month.",
+          "month_peak_entities": "The month's highest daily peaks from the reader.",
+          "hour_budget_kwh": "The most energy the home may import in one clock hour.",
+          "safety_margin_kwh": "Kept free below the hour budget.",
+          "tariff_steps_kwh": "The grid company's step limits in kWh, separated by commas.",
+          "ceiling_kwh": "In dynamic mode the budget never goes above this.",
+          "notify_target": "A notify action for warnings, for example notify.mobile_app_phone.",
+          "dry_run": "Calculates and logs every action, but sends nothing.",
+          "safety_net": "Sends the circuit limit with a time to live, so the chargers fall back to the offline limit if Headroom stops.",
+          "offline_limit_a": "The current a charger falls back to when Headroom stops. Empty uses the chargers' minimum.",
+          "window_minutes": "The length of the budget window. Only for tests: a real home uses 60 minutes."
+        }
+      }
+    },
+    "error": {
+      "bad_power_unit": "This sensor does not report W or kW.",
+      "bad_energy_unit": "This sensor does not report kWh or Wh.",
+      "too_many_peaks": "Pick at most 3 peak sensors.",
+      "invalid": "{error}"
+    }
+  },
+  "config_subentries": {
+    "charger": {
+      "entry_type": "Charger",
+      "initiate_flow": {
+        "user": "Add charger"
+      },
+      "step": {
+        "user": {
+          "title": "Add charger",
+          "data": {
+            "name": "Name",
+            "device_id": "Easee charger",
+            "phase_mode": "Phase mode",
+            "voltage": "Line voltage",
+            "min_current_a": "Minimum current",
+            "max_current_a": "Maximum current",
+            "priority": "Priority",
+            "car": "Linked car",
+            "control_mode": "Control mode"
+          },
+          "data_description": {
+            "priority": "1 is the highest.",
+            "control_mode": "In limits only, Headroom only lowers the limit; Tibber or similar starts and stops the car."
+          }
+        },
+        "reconfigure": {
+          "title": "Charger",
+          "data": {
+            "name": "Name",
+            "device_id": "Easee charger",
+            "phase_mode": "Phase mode",
+            "voltage": "Line voltage",
+            "min_current_a": "Minimum current",
+            "max_current_a": "Maximum current",
+            "priority": "Priority",
+            "car": "Linked car",
+            "control_mode": "Control mode"
+          },
+          "data_description": {
+            "priority": "1 is the highest.",
+            "control_mode": "In limits only, Headroom only lowers the limit; Tibber or similar starts and stops the car."
+          }
+        },
+        "entities": {
+          "title": "Charger entities",
+          "description": "Headroom found these from the charger. Check them.",
+          "data": {
+            "status_entity": "Status entity",
+            "power_entity": "Power entity"
+          }
+        }
+      },
+      "error": {
+        "bad_power_unit": "This sensor does not report W or kW.",
+        "bad_soc": "This sensor does not report %.",
+        "not_easee": "This device is not an Easee charger.",
+        "already_added": "This charger is already added.",
+        "invalid": "{error}"
+      },
+      "abort": {
+        "reconfigure_successful": "Saved."
+      }
+    },
+    "car": {
+      "entry_type": "Car",
+      "initiate_flow": {
+        "user": "Add car"
+      },
+      "step": {
+        "user": {
+          "title": "Add car",
+          "data": {
+            "name": "Name",
+            "capacity_kwh": "Battery capacity",
+            "soc_entity": "State of charge entity (optional)",
+            "assumed_soc_pct": "Assumed state of charge at plug-in",
+            "target_pct": "Target charge",
+            "ready_by": "Ready by",
+            "efficiency_pct": "Charging efficiency",
+            "not_before": "Do not start before (optional)"
+          },
+          "data_description": {
+            "soc_entity": "Used while it has updated within the last 6 hours.",
+            "not_before": "Empty starts charging at plug-in."
+          }
+        },
+        "reconfigure": {
+          "title": "Car",
+          "data": {
+            "name": "Name",
+            "capacity_kwh": "Battery capacity",
+            "soc_entity": "State of charge entity (optional)",
+            "assumed_soc_pct": "Assumed state of charge at plug-in",
+            "target_pct": "Target charge",
+            "ready_by": "Ready by",
+            "efficiency_pct": "Charging efficiency",
+            "not_before": "Do not start before (optional)"
+          },
+          "data_description": {
+            "soc_entity": "Used while it has updated within the last 6 hours.",
+            "not_before": "Empty starts charging at plug-in."
+          }
+        }
+      },
+      "error": {
+        "bad_power_unit": "This sensor does not report W or kW.",
+        "bad_soc": "This sensor does not report %.",
+        "not_easee": "This device is not an Easee charger.",
+        "already_added": "This charger is already added.",
+        "invalid": "{error}"
+      },
+      "abort": {
+        "reconfigure_successful": "Saved."
+      }
+    },
+    "load": {
+      "entry_type": "Load",
+      "initiate_flow": {
+        "user": "Add load"
+      },
+      "step": {
+        "user": {
+          "title": "Add load",
+          "data": {
+            "name": "Name",
+            "entity_id": "Switch",
+            "rated_power_w": "Rated power",
+            "power_entity": "Power entity (optional)",
+            "shed_order": "Shed order",
+            "min_off_min": "Minimum off time",
+            "max_off_min": "Maximum off time",
+            "min_on_min": "Minimum on time"
+          },
+          "data_description": {
+            "shed_order": "1 is shed first. Loads and thermostats share one order."
+          }
+        },
+        "reconfigure": {
+          "title": "Load",
+          "data": {
+            "name": "Name",
+            "entity_id": "Switch",
+            "rated_power_w": "Rated power",
+            "power_entity": "Power entity (optional)",
+            "shed_order": "Shed order",
+            "min_off_min": "Minimum off time",
+            "max_off_min": "Maximum off time",
+            "min_on_min": "Minimum on time"
+          },
+          "data_description": {
+            "shed_order": "1 is shed first. Loads and thermostats share one order."
+          }
+        }
+      },
+      "error": {
+        "bad_power_unit": "This sensor does not report W or kW.",
+        "bad_soc": "This sensor does not report %.",
+        "not_easee": "This device is not an Easee charger.",
+        "already_added": "This charger is already added.",
+        "invalid": "{error}"
+      },
+      "abort": {
+        "reconfigure_successful": "Saved."
+      }
+    },
+    "thermostat": {
+      "entry_type": "Thermostat",
+      "initiate_flow": {
+        "user": "Add thermostat"
+      },
+      "step": {
+        "user": {
+          "title": "Add thermostat",
+          "data": {
+            "name": "Name",
+            "entity_id": "Climate entity",
+            "rated_power_w": "Rated power",
+            "power_entity": "Power entity (optional)",
+            "shed_order": "Shed order",
+            "turn_down_c": "Turn down by",
+            "setback_c": "Setback temperature (optional)",
+            "lowest_room_c": "Lowest room temperature",
+            "max_down_min": "Maximum time turned down",
+            "min_normal_min": "Minimum time at normal target"
+          },
+          "data_description": {
+            "shed_order": "1 is shed first. Loads and thermostats share one order.",
+            "setback_c": "When set, the thermostat goes to this temperature instead of turning down by a number of degrees."
+          }
+        },
+        "reconfigure": {
+          "title": "Thermostat",
+          "data": {
+            "name": "Name",
+            "entity_id": "Climate entity",
+            "rated_power_w": "Rated power",
+            "power_entity": "Power entity (optional)",
+            "shed_order": "Shed order",
+            "turn_down_c": "Turn down by",
+            "setback_c": "Setback temperature (optional)",
+            "lowest_room_c": "Lowest room temperature",
+            "max_down_min": "Maximum time turned down",
+            "min_normal_min": "Minimum time at normal target"
+          },
+          "data_description": {
+            "shed_order": "1 is shed first. Loads and thermostats share one order.",
+            "setback_c": "When set, the thermostat goes to this temperature instead of turning down by a number of degrees."
+          }
+        }
+      },
+      "error": {
+        "bad_power_unit": "This sensor does not report W or kW.",
+        "bad_soc": "This sensor does not report %.",
+        "not_easee": "This device is not an Easee charger.",
+        "already_added": "This charger is already added.",
+        "invalid": "{error}"
+      },
+      "abort": {
+        "reconfigure_successful": "Saved."
+      }
+    }
+  },
+  "selector": {
+    "budget_mode": {
+      "options": {
+        "static": "Static",
+        "dynamic": "Dynamic"
+      }
+    },
+    "phase_mode": {
+      "options": {
+        "three": "3 phase",
+        "one": "1 phase",
+        "switchable": "Switchable (1 or 3 phases)"
+      }
+    },
+    "control_mode": {
+      "options": {
+        "full": "Full control",
+        "limits_only": "Limits only (another service starts and stops charging)"
+      }
     }
   }
 }

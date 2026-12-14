@@ -362,7 +362,8 @@ Version 1 leaves these out to stay simple:
   - **Decided (2026-12-14):** start at plug-in. Not-before (S12) is a per-car setting, off by default.
 - [x] In safe mode, should chargers drop to minimum current or pause?
   - **Decided (2026-12-14):** minimum current, as K6 says.
-- [ ] Should the hour budget have a default value, or must the user always enter one?
+- [x] Should the hour budget have a default value, or must the user always enter one?
+  - **Decided (2026-12-14):** the user always enters it. The setup form has no default and lists the tariff steps as a hint, so a wrong budget is never applied silently.
 - [x] Is turning a thermostat down by a number of degrees enough, or is a fixed setback temperature also needed?
   - **Decided (2026-12-14):** both. Each thermostat turns down by a number of degrees, or to a fixed setback temperature when one is set (T2).
 - [x] Should the dynamic budget be the full upper limit of the step, even when an hour at that limit would lift the month into the next step?

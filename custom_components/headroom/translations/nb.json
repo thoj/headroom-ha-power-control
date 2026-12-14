@@ -2,12 +2,331 @@
   "config": {
     "step": {
       "user": {
-        "title": "Headroom",
-        "description": "Headroom er ikke klar til bruk ennå. Dette lager en tom oppføring som ikke gjør noe."
+        "title": "Sett opp Headroom",
+        "description": "Velg måleren sine entiteter og skriv inn timebudsjettet. Vanlige trinn i nettleien er {steps} kWh: timebudsjettet er gjerne toppen av trinnet du vil holde deg i.",
+        "data": {
+          "power_entity": "Importeffekt",
+          "hour_import_entity": "Import denne timen (valgfritt)",
+          "month_threshold_entity": "Månedens terskel (valgfritt)",
+          "month_peak_entities": "Månedens toppverdier (valgfritt, opptil 3)",
+          "budget_mode": "Budsjettmodus",
+          "hour_budget_kwh": "Timebudsjett",
+          "safety_margin_kwh": "Sikkerhetsmargin",
+          "tariff_steps_kwh": "Trinn i nettleien",
+          "ceiling_kwh": "Øvre grense for dynamisk budsjett (valgfritt)",
+          "notify_target": "Varslingsmål (valgfritt)"
+        },
+        "data_description": {
+          "power_entity": "Måleren sin importeffekt, i W eller kW.",
+          "hour_import_entity": "Energi importert så langt denne timen, i kWh eller Wh. Uten denne summerer Headroom effekten selv.",
+          "month_threshold_entity": "Leserens terskel for nettleietrinnet denne måneden.",
+          "month_peak_entities": "Månedens høyeste døgntopper fra leseren.",
+          "hour_budget_kwh": "Den største energimengden hjemmet kan importere i én klokketime.",
+          "safety_margin_kwh": "Holdes ledig under timebudsjettet.",
+          "tariff_steps_kwh": "Nettselskapets trinngrenser i kWh, skilt med komma.",
+          "ceiling_kwh": "I dynamisk modus går budsjettet aldri over denne.",
+          "notify_target": "En varslingshandling for advarsler, for eksempel notify.mobile_app_telefon."
+        }
       }
+    },
+    "error": {
+      "bad_power_unit": "Denne sensoren rapporterer ikke W eller kW.",
+      "bad_energy_unit": "Denne sensoren rapporterer ikke kWh eller Wh.",
+      "too_many_peaks": "Velg høyst 3 sensorer for toppverdier.",
+      "invalid": "{error}"
     },
     "abort": {
       "single_instance_allowed": "Headroom er allerede satt opp."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Innstillinger for Headroom",
+        "description": "Velg måleren sine entiteter og skriv inn timebudsjettet. Vanlige trinn i nettleien er {steps} kWh: timebudsjettet er gjerne toppen av trinnet du vil holde deg i.",
+        "data": {
+          "power_entity": "Importeffekt",
+          "hour_import_entity": "Import denne timen (valgfritt)",
+          "month_threshold_entity": "Månedens terskel (valgfritt)",
+          "month_peak_entities": "Månedens toppverdier (valgfritt, opptil 3)",
+          "budget_mode": "Budsjettmodus",
+          "hour_budget_kwh": "Timebudsjett",
+          "safety_margin_kwh": "Sikkerhetsmargin",
+          "tariff_steps_kwh": "Trinn i nettleien",
+          "ceiling_kwh": "Øvre grense for dynamisk budsjett (valgfritt)",
+          "notify_target": "Varslingsmål (valgfritt)",
+          "dry_run": "Prøvekjøring",
+          "shed_after_pause": "Koble ut laster først etter at laderne er satt på pause",
+          "at_risk_first": "Biler som kan bli for sent ferdige, går først",
+          "safety_net": "Sikkerhetsnett for kursen",
+          "offline_limit_a": "Grense når frakoblet (valgfritt)",
+          "window_minutes": "Budsjettvindu"
+        },
+        "data_description": {
+          "power_entity": "Måleren sin importeffekt, i W eller kW.",
+          "hour_import_entity": "Energi importert så langt denne timen, i kWh eller Wh. Uten denne summerer Headroom effekten selv.",
+          "month_threshold_entity": "Leserens terskel for nettleietrinnet denne måneden.",
+          "month_peak_entities": "Månedens høyeste døgntopper fra leseren.",
+          "hour_budget_kwh": "Den største energimengden hjemmet kan importere i én klokketime.",
+          "safety_margin_kwh": "Holdes ledig under timebudsjettet.",
+          "tariff_steps_kwh": "Nettselskapets trinngrenser i kWh, skilt med komma.",
+          "ceiling_kwh": "I dynamisk modus går budsjettet aldri over denne.",
+          "notify_target": "En varslingshandling for advarsler, for eksempel notify.mobile_app_telefon.",
+          "dry_run": "Beregner og logger alle handlinger, men sender ingenting.",
+          "safety_net": "Sender kursgrensen med levetid, slik at laderne faller tilbake til grensen for frakoblet hvis Headroom stopper.",
+          "offline_limit_a": "Strømmen en lader faller tilbake til når Headroom stopper. Tom bruker ladernes minimum.",
+          "window_minutes": "Lengden på budsjettvinduet. Bare for testing: et vanlig hjem bruker 60 minutter."
+        }
+      }
+    },
+    "error": {
+      "bad_power_unit": "Denne sensoren rapporterer ikke W eller kW.",
+      "bad_energy_unit": "Denne sensoren rapporterer ikke kWh eller Wh.",
+      "too_many_peaks": "Velg høyst 3 sensorer for toppverdier.",
+      "invalid": "{error}"
+    }
+  },
+  "config_subentries": {
+    "charger": {
+      "entry_type": "Lader",
+      "initiate_flow": {
+        "user": "Legg til lader"
+      },
+      "step": {
+        "user": {
+          "title": "Legg til lader",
+          "data": {
+            "name": "Navn",
+            "device_id": "Easee-lader",
+            "phase_mode": "Fasemodus",
+            "voltage": "Linjespenning",
+            "min_current_a": "Minste strøm",
+            "max_current_a": "Største strøm",
+            "priority": "Prioritet",
+            "car": "Tilknyttet bil",
+            "control_mode": "Kontrollmodus"
+          },
+          "data_description": {
+            "priority": "1 er høyest.",
+            "control_mode": "Med bare grenser senker Headroom bare grensen; Tibber eller lignende starter og stopper bilen."
+          }
+        },
+        "reconfigure": {
+          "title": "Lader",
+          "data": {
+            "name": "Navn",
+            "device_id": "Easee-lader",
+            "phase_mode": "Fasemodus",
+            "voltage": "Linjespenning",
+            "min_current_a": "Minste strøm",
+            "max_current_a": "Største strøm",
+            "priority": "Prioritet",
+            "car": "Tilknyttet bil",
+            "control_mode": "Kontrollmodus"
+          },
+          "data_description": {
+            "priority": "1 er høyest.",
+            "control_mode": "Med bare grenser senker Headroom bare grensen; Tibber eller lignende starter og stopper bilen."
+          }
+        },
+        "entities": {
+          "title": "Laderens entiteter",
+          "description": "Headroom fant disse fra laderen. Sjekk dem.",
+          "data": {
+            "status_entity": "Statusentitet",
+            "power_entity": "Effektentitet"
+          }
+        }
+      },
+      "error": {
+        "bad_power_unit": "Denne sensoren rapporterer ikke W eller kW.",
+        "bad_soc": "Denne sensoren rapporterer ikke %.",
+        "not_easee": "Denne enheten er ikke en Easee-lader.",
+        "already_added": "Denne laderen er allerede lagt til.",
+        "invalid": "{error}"
+      },
+      "abort": {
+        "reconfigure_successful": "Lagret."
+      }
+    },
+    "car": {
+      "entry_type": "Bil",
+      "initiate_flow": {
+        "user": "Legg til bil"
+      },
+      "step": {
+        "user": {
+          "title": "Legg til bil",
+          "data": {
+            "name": "Navn",
+            "capacity_kwh": "Batterikapasitet",
+            "soc_entity": "Entitet for ladenivå (valgfritt)",
+            "assumed_soc_pct": "Antatt ladenivå ved tilkobling",
+            "target_pct": "Ønsket ladenivå",
+            "ready_by": "Ferdig klokken",
+            "efficiency_pct": "Ladevirkningsgrad",
+            "not_before": "Ikke start før (valgfritt)"
+          },
+          "data_description": {
+            "soc_entity": "Brukes så lenge den er oppdatert de siste 6 timene.",
+            "not_before": "Tom starter ladingen ved tilkobling."
+          }
+        },
+        "reconfigure": {
+          "title": "Bil",
+          "data": {
+            "name": "Navn",
+            "capacity_kwh": "Batterikapasitet",
+            "soc_entity": "Entitet for ladenivå (valgfritt)",
+            "assumed_soc_pct": "Antatt ladenivå ved tilkobling",
+            "target_pct": "Ønsket ladenivå",
+            "ready_by": "Ferdig klokken",
+            "efficiency_pct": "Ladevirkningsgrad",
+            "not_before": "Ikke start før (valgfritt)"
+          },
+          "data_description": {
+            "soc_entity": "Brukes så lenge den er oppdatert de siste 6 timene.",
+            "not_before": "Tom starter ladingen ved tilkobling."
+          }
+        }
+      },
+      "error": {
+        "bad_power_unit": "Denne sensoren rapporterer ikke W eller kW.",
+        "bad_soc": "Denne sensoren rapporterer ikke %.",
+        "not_easee": "Denne enheten er ikke en Easee-lader.",
+        "already_added": "Denne laderen er allerede lagt til.",
+        "invalid": "{error}"
+      },
+      "abort": {
+        "reconfigure_successful": "Lagret."
+      }
+    },
+    "load": {
+      "entry_type": "Last",
+      "initiate_flow": {
+        "user": "Legg til last"
+      },
+      "step": {
+        "user": {
+          "title": "Legg til last",
+          "data": {
+            "name": "Navn",
+            "entity_id": "Bryter",
+            "rated_power_w": "Merkeeffekt",
+            "power_entity": "Effektentitet (valgfritt)",
+            "shed_order": "Rekkefølge for utkobling",
+            "min_off_min": "Minste tid av",
+            "max_off_min": "Lengste tid av",
+            "min_on_min": "Minste tid på"
+          },
+          "data_description": {
+            "shed_order": "1 kobles ut først. Laster og termostater deler én rekkefølge."
+          }
+        },
+        "reconfigure": {
+          "title": "Last",
+          "data": {
+            "name": "Navn",
+            "entity_id": "Bryter",
+            "rated_power_w": "Merkeeffekt",
+            "power_entity": "Effektentitet (valgfritt)",
+            "shed_order": "Rekkefølge for utkobling",
+            "min_off_min": "Minste tid av",
+            "max_off_min": "Lengste tid av",
+            "min_on_min": "Minste tid på"
+          },
+          "data_description": {
+            "shed_order": "1 kobles ut først. Laster og termostater deler én rekkefølge."
+          }
+        }
+      },
+      "error": {
+        "bad_power_unit": "Denne sensoren rapporterer ikke W eller kW.",
+        "bad_soc": "Denne sensoren rapporterer ikke %.",
+        "not_easee": "Denne enheten er ikke en Easee-lader.",
+        "already_added": "Denne laderen er allerede lagt til.",
+        "invalid": "{error}"
+      },
+      "abort": {
+        "reconfigure_successful": "Lagret."
+      }
+    },
+    "thermostat": {
+      "entry_type": "Termostat",
+      "initiate_flow": {
+        "user": "Legg til termostat"
+      },
+      "step": {
+        "user": {
+          "title": "Legg til termostat",
+          "data": {
+            "name": "Navn",
+            "entity_id": "Klimaentitet",
+            "rated_power_w": "Merkeeffekt",
+            "power_entity": "Effektentitet (valgfritt)",
+            "shed_order": "Rekkefølge for utkobling",
+            "turn_down_c": "Senk med",
+            "setback_c": "Senketemperatur (valgfritt)",
+            "lowest_room_c": "Laveste romtemperatur",
+            "max_down_min": "Lengste tid senket",
+            "min_normal_min": "Minste tid på vanlig temperatur"
+          },
+          "data_description": {
+            "shed_order": "1 kobles ut først. Laster og termostater deler én rekkefølge.",
+            "setback_c": "Når den er satt, går termostaten til denne temperaturen i stedet for å senke med et antall grader."
+          }
+        },
+        "reconfigure": {
+          "title": "Termostat",
+          "data": {
+            "name": "Navn",
+            "entity_id": "Klimaentitet",
+            "rated_power_w": "Merkeeffekt",
+            "power_entity": "Effektentitet (valgfritt)",
+            "shed_order": "Rekkefølge for utkobling",
+            "turn_down_c": "Senk med",
+            "setback_c": "Senketemperatur (valgfritt)",
+            "lowest_room_c": "Laveste romtemperatur",
+            "max_down_min": "Lengste tid senket",
+            "min_normal_min": "Minste tid på vanlig temperatur"
+          },
+          "data_description": {
+            "shed_order": "1 kobles ut først. Laster og termostater deler én rekkefølge.",
+            "setback_c": "Når den er satt, går termostaten til denne temperaturen i stedet for å senke med et antall grader."
+          }
+        }
+      },
+      "error": {
+        "bad_power_unit": "Denne sensoren rapporterer ikke W eller kW.",
+        "bad_soc": "Denne sensoren rapporterer ikke %.",
+        "not_easee": "Denne enheten er ikke en Easee-lader.",
+        "already_added": "Denne laderen er allerede lagt til.",
+        "invalid": "{error}"
+      },
+      "abort": {
+        "reconfigure_successful": "Lagret."
+      }
+    }
+  },
+  "selector": {
+    "budget_mode": {
+      "options": {
+        "static": "Fast",
+        "dynamic": "Dynamisk"
+      }
+    },
+    "phase_mode": {
+      "options": {
+        "three": "3 faser",
+        "one": "1 fase",
+        "switchable": "Byttbar (1 eller 3 faser)"
+      }
+    },
+    "control_mode": {
+      "options": {
+        "full": "Full kontroll",
+        "limits_only": "Bare grenser (en annen tjeneste starter og stopper ladingen)"
+      }
     }
   }
 }

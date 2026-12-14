@@ -29,6 +29,19 @@ jobs:
       - name: Requirement traceability
         run: python tools/traceability.py
 
+  homeassistant:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements_ha_test.txt
+      - run: pip install -r requirements_ha_test.txt
+      - name: Home Assistant test framework (level 3)
+        run: pytest -p no:sugar tests/homeassistant
+
   hassfest:
     runs-on: ubuntu-latest
     steps:

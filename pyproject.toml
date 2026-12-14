@@ -30,6 +30,11 @@ files = ["custom_components/headroom/core", "custom_components/headroom/easee.py
 testpaths = ["tests/unit", "tests/simulation", "tests/head_probe"]
 pythonpath = ["."]
 addopts = "-ra"
+# Level 3 runs in .venv-ha (pytest-homeassistant-custom-component), which needs these. The
+# core environment has no pytest-asyncio, so it does not know the two options.
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+filterwarnings = ["ignore:Unknown config option:pytest.PytestConfigWarning"]
 
 [tool.coverage.run]
 source = ["custom_components/headroom/core"]
