@@ -46,6 +46,7 @@ class ChargerState:
     excluded: bool = False  # C18: left alone, its draw counted as house load.
     released: bool = False  # Its limit was set to its maximum on exclusion or master off.
     other_service_noticed: bool = False  # O11: the user was told once.
+    limit_follows: bool = False  # C5: resumed at Easee's 32 A; the addon's limit is due.
     seen_matching_a: int | None = None  # O11: the sent limit, once the charger reported it.
     foreign_changes: int = 0  # O11: changes away from it that the addon did not make.
     foreign_since: datetime | None = None
@@ -56,6 +57,7 @@ class ChargerState:
             "excluded": self.excluded,
             "released": self.released,
             "other_service_noticed": self.other_service_noticed,
+            "limit_follows": self.limit_follows,
             "seen_matching_a": self.seen_matching_a,
             "foreign_changes": self.foreign_changes,
             "foreign_since": _iso(self.foreign_since),
@@ -92,6 +94,7 @@ class ChargerState:
             excluded=bool(data.get("excluded", False)),
             released=bool(data.get("released", False)),
             other_service_noticed=bool(data.get("other_service_noticed", False)),
+            limit_follows=bool(data.get("limit_follows", False)),
             seen_matching_a=data.get("seen_matching_a"),
             foreign_changes=int(data.get("foreign_changes", 0)),
             foreign_since=_dt(data.get("foreign_since")),
@@ -140,12 +143,15 @@ class CarState:
     """What the controller remembers about one car, for one charging session.
 
     ``assumed_base_pct`` is the assumed charge when it was last set (plug-in, the user, or
-    a fresh real value), and ``delivered_kwh`` the grid energy delivered since (S5).
+    a fresh real value), and ``delivered_kwh`` the grid energy delivered since (S5): the
+    charger's power added up over time (``powered_kwh``), or its session energy reading
+    when that is higher.
     """
 
     connected: bool = False
     assumed_base_pct: float | None = None
     delivered_kwh: float = 0.0
+    powered_kwh: float = 0.0
     session_base_kwh: float | None = None
     assumed_set_at: datetime | None = None
     deadline: str = "no plan"
@@ -157,6 +163,7 @@ class CarState:
             "connected": self.connected,
             "assumed_base_pct": self.assumed_base_pct,
             "delivered_kwh": self.delivered_kwh,
+            "powered_kwh": self.powered_kwh,
             "session_base_kwh": self.session_base_kwh,
             "assumed_set_at": _iso(self.assumed_set_at),
             "deadline": self.deadline,
@@ -170,6 +177,7 @@ class CarState:
             connected=bool(data.get("connected", False)),
             assumed_base_pct=data.get("assumed_base_pct"),
             delivered_kwh=float(data.get("delivered_kwh", 0.0)),
+            powered_kwh=float(data.get("powered_kwh", 0.0)),
             session_base_kwh=data.get("session_base_kwh"),
             assumed_set_at=_dt(data.get("assumed_set_at")),
             deadline=str(data.get("deadline", "no plan")),

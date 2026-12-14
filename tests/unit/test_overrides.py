@@ -350,3 +350,54 @@ def test_R4_override_setters_do_not_change_the_state_passed_in() -> None:
 def test_C18_an_unknown_charger_is_refused() -> None:
     with pytest.raises(KeyError):
         set_excluded(config(10.0), ControlState(), "nope", True)
+
+
+# ---------------------------------------------------------------- the other service's stop
+
+
+def test_O4_a_limit_below_the_minimum_set_by_another_service_is_left_alone() -> None:
+    # Tibber or Easee smart charging stops a charger with 4 A at plug-in (probe, 0.0.4).
+    # Raising it to 6 A would start charging against that service's plan.
+    cfg = config(10.0, [LIMITS_ONLY])
+    held = charging(4, 0.0, ChargerStatus.CONNECTED)
+    result = step(cfg, ControlState(), readings(T0, 1500, {"g": held}))
+    assert result.commands == ()
+    assert result.status.chargers["g"].state == "waiting"
+
+
+def test_O4_a_stop_by_another_service_while_charging_is_not_undone() -> None:
+    cfg = config(10.0, [LIMITS_ONLY])
+    state = ControlState(
+        chargers={"g": ChargerState(last_sent_a=10, last_sent_at=T0 - timedelta(minutes=5))}
+    )
+    stopping = charging(4, 4 * 230.0)  # Still charging for a moment after the 4 A.
+    result = step(cfg, state, readings(T0, 1500 + 4 * 230, {"g": stopping}))
+    assert result.commands == ()
+
+
+def test_O11_in_limits_only_mode_the_other_service_stopping_charging_is_not_counted() -> None:
+    cfg = config(10.0, [LIMITS_ONLY])
+    state = ControlState(
+        chargers={"g": ChargerState(last_sent_a=10, last_sent_at=T0 - timedelta(minutes=5))}
+    )
+    now = T0
+    for _ in range(4):  # Ours, then stopped at 4 A, four times over.
+        for limit, status in ((10, ChargerStatus.CHARGING), (4, ChargerStatus.CONNECTED)):
+            power = 10 * 398.0 if status is ChargerStatus.CHARGING else 0.0
+            reading = charging(limit, power, status)
+            result = step(cfg, state, readings(now, 1500 + power, {"g": reading}))
+            state = result.state
+            assert not [c for c in result.commands if isinstance(c, Notify)]
+            now += timedelta(minutes=1)
+
+
+def test_O7_another_service_changing_the_addons_0_A_takes_over_again() -> None:
+    cfg = config(10.0, [LIMITS_ONLY])
+    state = _held_at_zero(timedelta(minutes=1))
+    zero = charging(0, 0.0, ChargerStatus.CONNECTED)
+    state = step(cfg, state, readings(T0, 1500, {"g": zero})).state
+    assert state.chargers["g"].paused_by_us
+    stopped = charging(4, 0.0, ChargerStatus.CONNECTED)
+    result = step(cfg, state, readings(T0 + TEN_S, 1500, {"g": stopped}))
+    assert not result.state.chargers["g"].paused_by_us
+    assert result.commands == ()  # Not lifted to 6 A later either: that service decides.

@@ -465,20 +465,23 @@ def _update_car(
     if not cst.connected:  # S3: plug-in starts a session at the assumed charge.
         cst.connected = True
         cst.assumed_base_pct = car.assumed_soc_pct
-        cst.delivered_kwh = 0.0
+        cst.delivered_kwh = cst.powered_kwh = 0.0
         cst.session_base_kwh = charger_reading.session_energy_kwh
         cst.miss_notified = False
         cst.deadline_checked_at = None
         cst.deadline = DeadlineStatus.ON_TRACK.value
 
-    # S5: energy delivered this session, from the charger's reading or from its power.
+    # S5: energy delivered this session, from the charger's power added up over time. The
+    # session energy reading can lag by many minutes (probe, 0.0.4: none in 13 minutes of
+    # charging), so it counts only when it is higher.
+    if prev_step is not None:
+        cst.powered_kwh += energy_kwh(charger_reading.power_w, now - prev_step)
+    cst.delivered_kwh = cst.powered_kwh
     session = charger_reading.session_energy_kwh
     if session is not None:
         if cst.session_base_kwh is None or session < cst.session_base_kwh:
             cst.session_base_kwh = 0.0 if cst.session_base_kwh is not None else session
-        cst.delivered_kwh = session - cst.session_base_kwh
-    elif prev_step is not None:
-        cst.delivered_kwh += energy_kwh(charger_reading.power_w, now - prev_step)
+        cst.delivered_kwh = max(cst.powered_kwh, session - cst.session_base_kwh)
 
     # S4: a value written to the assumed entity starts again from there.
     if (
@@ -542,7 +545,7 @@ def _update_car(
 
 def _rebase(cst: CarState, soc_pct: float, session: float | None) -> None:
     cst.assumed_base_pct = soc_pct
-    cst.delivered_kwh = 0.0
+    cst.delivered_kwh = cst.powered_kwh = 0.0
     if session is not None:
         cst.session_base_kwh = session
 
@@ -848,11 +851,20 @@ def _decide(
             # no paused status, and reports awaiting start after a pause (probe, 0.0.3).
             cs.paused_by_us = False
         if reading.status is ChargerStatus.DISCONNECTED:
-            cs.paused_by_us = False
+            cs.paused_by_us = cs.limit_follows = False
         limit = current_limit_a(reading.reported_limit_a)  # No limit means 32 A.
-        _notice_other_service(charger, reading, cs, now, commands)
         limits_only = charger.control_mode is ControlMode.LIMITS_ONLY
+        if limits_only and cs.paused_by_us and cs.seen_matching_a == 0 and limit != 0:
+            # The charger had the addon's 0 A and another service changed it: that service
+            # has taken over starting and stopping again (O6, O7).
+            cs.paused_by_us, cs.paused_at = False, None
+        _notice_other_service(charger, reading, cs, now, commands)
         waiting = reading.status in (ChargerStatus.CONNECTED, ChargerStatus.DONE)
+        if limits_only and not cs.paused_by_us and limit < charger.min_current_a:
+            # O4: a limit below the minimum that the addon did not set is the other service
+            # stopping the charger (Tibber or Easee smart charging set 4 A at plug-in, probe
+            # 0.0.4). It is left alone and gets no share until that service raises it.
+            waiting = True
         if limits_only and waiting and not cs.paused_by_us:
             # O4, O5: another service decides when it charges. Until it does, the charger
             # holds its minimum, so charging begins low; it gets no share of the headroom.
@@ -1068,9 +1080,17 @@ def _track_raise(cs: ChargerState, ctx: _Context, target_a: int) -> int | None:
 
 
 def _record_send(cs: ChargerState, value_a: int | None, ctx: _Context) -> None:
-    if value_a is not None:
+    """Note a limit sent, or with None a pause or resume.
+
+    A pause sets the limit to 0 A and a resume to 32 A (C5), so after either the limit last
+    sent no longer stands, and sending it again is not a resend (U4).
+    """
+    if value_a is None:
+        cs.last_sent_a, cs.resends = None, 0
+    else:
         cs.resends = cs.resends + 1 if cs.last_sent_a == value_a else 0
         cs.last_sent_a = value_a
+    cs.limit_follows = False
     cs.last_sent_at = ctx.now
 
 
@@ -1095,7 +1115,9 @@ def _reduce(ctx: _Context, plan: _Plan, commands: list[Command]) -> float:
     """Lower a charger to its share. Returns the current it is counted at afterwards."""
     charger, reading, cs, target = plan.charger, plan.reading, plan.cs, plan.target_a
     _reset_raise(cs)
-    urgent = ctx.over_budget
+    # U3: a reduction to stay under the budget goes at once, and so does the limit after a
+    # resume, which Easee makes 32 A (C5).
+    urgent = ctx.over_budget or cs.limit_follows
     if _limit_allowed(cs, ctx, target, reading.reported_limit_a, urgent=urgent):
         commands.append(
             SetChargerLimit(
@@ -1190,10 +1212,13 @@ def _maybe_zero(
 
 
 def _standing_limit(ctx: _Context, plan: _Plan, commands: list[Command]) -> None:
-    """O4: a limits-only charger with a car that is not charging holds its minimum."""
+    """O4: a limits-only charger with a car that is not charging holds its minimum.
+
+    The limit is only ever lowered to the minimum. A lower one is the other service's stop.
+    """
     charger, reading, cs = plan.charger, plan.reading, plan.cs
     low = charger.min_current_a
-    if not differs_from_reported(low, reading.reported_limit_a):
+    if current_limit_a(reading.reported_limit_a) <= low:
         return
     if not _limit_allowed(cs, ctx, low, reading.reported_limit_a, urgent=False):
         return
@@ -1222,6 +1247,9 @@ def _notice_other_service(
     (U4), tell the user once.
     """
     sent, reported = cs.last_sent_a, reading.reported_limit_a
+    if cs.paused_by_us and charger.control_mode is ControlMode.FULL:
+        cs.seen_matching_a = None  # Our pause sets 0 A and the resume 32 A (C5).
+        return
     if sent is None or reported is None:
         return
     now_a = current_limit_a(reported)
@@ -1230,6 +1258,9 @@ def _notice_other_service(
         return
     if cs.seen_matching_a == sent:  # It had our value and lost it.
         cs.seen_matching_a = None
+        stopped = charger.control_mode is ControlMode.LIMITS_ONLY and now_a < charger.min_current_a
+        if stopped:  # In limits-only mode the other service stops charging this way (O4).
+            return
         if cs.foreign_since is None or now - cs.foreign_since > FOREIGN_CHANGE_PERIOD:
             cs.foreign_since, cs.foreign_changes = now, 0
         cs.foreign_changes += 1
@@ -1270,23 +1301,18 @@ def _maybe_resume(ctx: _Context, plan: _Plan, target: int, commands: list[Comman
         cs.paused_by_us, cs.paused_at = False, None
         _reset_raise(cs)
         return float(low) if reading.status is ChargerStatus.CHARGING else 0.0
-    if differs_from_reported(new, reading.reported_limit_a):
-        commands.append(
-            SetChargerLimit(
-                charger.id,
-                new,
-                f"{charger.name} set to {new} A before resuming: {ctx.against_budget()}",
-            )
-        )
-        _record_send(cs, new, ctx)
+    # Easee resumes by setting the dynamic limit to 32 A, and a pause sets it to 0 A (probe,
+    # 0.0.4). A limit sent with the resume could be overwritten, so it follows at the next
+    # step, as a reduction from 32 A that goes out at once (U3).
     commands.append(
         ResumeCharger(
             charger.id,
-            f"{charger.name} resumed at {new} A: room for at least {charger.min_current_a} A, "
-            f"{ctx.against_budget()}",
+            f"{charger.name} resumed: room for at least {charger.min_current_a} A, "
+            f"{ctx.against_budget()}; its limit of {new} A follows",
         )
     )
     _record_send(cs, None, ctx)
+    cs.limit_follows = True  # Its limit goes at the next step, as an urgent reduction.
     cs.paused_by_us = False
     cs.paused_at = None
     _reset_raise(cs)

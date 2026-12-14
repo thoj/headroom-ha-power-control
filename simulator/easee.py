@@ -40,6 +40,9 @@ KNOWN_SERVICES = frozenset(
 )
 
 EASEE_MIN_CURRENT_A = 6
+RESUME_LIMIT_A = 32  # Easee resumes by setting the dynamic limit to 32 A (probe, 0.0.4).
+SERVICE_STOP_A = 4  # Tibber or Easee smart charging stops a charger at 4 A (probe, 0.0.4).
+SERVICE_START_A = 20  # ... and starts it at 20 A, the real home's circuit rating.
 
 
 class ForbiddenActionError(RuntimeError):
@@ -64,7 +67,8 @@ class SimEaseeCharger:
     reports_current: bool = True
     phase_switch: timedelta = timedelta(seconds=30)  # Charging stops this long on a change.
     offline_until: datetime | None = None
-    # Limits only (O1): another service lets the car charge only in these windows.
+    # Limits only (O1): another service lets the car charge only in these windows. It
+    # starts and stops charging through the dynamic limit, as the real chargers showed.
     service_windows: tuple[tuple[datetime, datetime], ...] | None = None
     session_energy_kwh: float = 0.0
     _service_on: bool = True
@@ -113,8 +117,10 @@ class SimEaseeCharger:
                     self.circuit.set_dynamic(currents, int(call.data["time_to_live"]), now)
             elif call.data["action_command"] == "pause":
                 self.paused = True
+                self.dynamic_limit_a = 0  # A pause is a 0 A dynamic limit (probe, 0.0.4).
             elif call.data["action_command"] == "resume":
                 self.paused = False
+                self.dynamic_limit_a = RESUME_LIMIT_A
 
     # ------------------------------------------------------------ faults
 
@@ -134,7 +140,10 @@ class SimEaseeCharger:
         """Once a tick: a change of phases while charging stops it for a while."""
         self._offline_now = self.offline(now)
         windows = self.service_windows
+        was_on = self._service_on
         self._service_on = windows is None or any(a <= now < b for a, b in windows)
+        if self.car is not None and self._service_on != was_on and not self._offline_now:
+            self.dynamic_limit_a = SERVICE_START_A if self._service_on else SERVICE_STOP_A
         phases = self.phases_in_use
         if self._phases_seen is not None and phases != self._phases_seen and self.desired_a():
             self._switching_until = now + self.phase_switch
@@ -146,6 +155,8 @@ class SimEaseeCharger:
     def plug_in(self, car: SimCar) -> None:
         self.car = car
         self.session_energy_kwh = 0.0
+        if not self._service_on:  # The other service holds it until its window.
+            self.dynamic_limit_a = SERVICE_STOP_A
 
     def unplug(self) -> None:
         """Unplugging clears the charger dynamic limit, as Easee documents."""
@@ -168,7 +179,7 @@ class SimEaseeCharger:
         """The current the car would draw with no circuit in the way."""
         if self.car is None or self.car.full or self.paused:
             return 0
-        if self._offline_now or not self._service_on:
+        if self._offline_now:
             return 0
         limit = self.hardware_max_a if self.dynamic_limit_a is None else self.dynamic_limit_a
         if limit < EASEE_MIN_CURRENT_A:

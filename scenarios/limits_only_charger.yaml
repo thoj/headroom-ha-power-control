@@ -1,8 +1,10 @@
 # Another service (Tibber, say) decides when the car charges: from 17:30 to 19:30 and
-# from 21:00 to 22:00. The addon only sets limits. While the car waits it holds 6 A, so
-# charging begins low. At 18:00 a 4 kW peak leaves no room even for 6 A, so the limit goes
-# to 0 A, the last resort, and returns to 6 A once there is room again, after at least 5
-# minutes. No pause or resume is ever sent. Covers O2, O4, O5, O6 and O7.
+# from 21:00 to 22:00. As on the real chargers, it stops charging with a 4 A limit and
+# starts it with 20 A. The addon only sets limits: it leaves the 4 A alone, so it never
+# starts charging itself, and lowers the 20 A to what fits. At 18:00 a 4 kW peak leaves
+# no room even for 6 A, so the limit goes to 0 A, the last resort, and returns to 6 A
+# once there is room again, after at least 5 minutes. No pause or resume is ever sent.
+# Covers O2, O4, O5, O6 and O7.
 name: limits-only charger
 start: "2026-01-15T17:00:00"
 end: "22:30"
@@ -23,7 +25,6 @@ expect:
   hours_over_budget: 0
   max_pauses: 0
   sent_reason:
-    - "held at 6 A while not charging"
     - "set to 0 A"
     - "limit lifted from 0 A to 6 A"
   current_at:

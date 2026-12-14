@@ -29,7 +29,7 @@ Each simulated device behaves like the real one, including the ways the real one
 | Clock | Fixed ticks, default 10 seconds, across hour and month boundaries | A jump forward, as after a restart |
 | House load | Power the addon does not control, from a recorded or generated profile | A sudden peak, such as oven and hob together |
 | Meter | Import power at a set interval, hour import that resets on the hour, month threshold | Stops reporting, late values, no hour import entity, clock a few seconds off |
-| Easee charger | Charger limit, circuit limit with time to live, offline limit, phase mode, pause and resume, rounding down to whole amperes, a few seconds of delay before a command takes effect | Unavailable, reboot that clears the limits, cable unplugged, command lost, started or stopped by another service |
+| Easee charger | Charger limit, circuit limit with time to live, offline limit, phase mode, pause (the limit goes to 0 A) and resume (the limit goes to 32 A), rounding down to whole amperes, a few seconds of delay before a command takes effect | Unavailable, reboot that clears the limits, cable unplugged, command lost, started or stopped by another service |
 | Car | Battery size, charge level, highest current it accepts, 1 or 3 phase, stops at its own target | Draws less than offered, charge level stale or missing, does not resume after a pause |
 | Switch load | Rated power and an on and off cycle of its own, such as a water heater | Unavailable, switched by hand |
 | Thermostat | A room that cools toward the outdoor temperature and heats when below target | Unavailable, target changed by hand, mode changed |
@@ -82,7 +82,7 @@ Version 1 starts with these scenarios. The last column names the requirements ea
 | Nothing changes for an hour | No charger updates except time to live renewals | U1, U8 |
 | A person interferes | Switches and targets changed by hand are left alone | L6, L7, T9 |
 | Loads shed after chargers pause | With the setting on, the charger is paused before a load is turned off | K9 |
-| Limits-only charger | Another service starts and stops charging; the addon sends limits only, starts at the minimum current, uses 0 A as the last resort and never pauses or resumes | O2, O4, O6, O7 |
+| Limits-only charger | Another service starts charging with a 20 A limit and stops it with 4 A, as on the real home; the addon sends limits only, leaves the 4 A alone, lowers the 20 A to what fits, uses 0 A as the last resort and never pauses or resumes | O2, O4, O6, O7 |
 | Charge now | The car skips its not-before time and goes ahead of a higher priority charger, within the budget | C18 |
 | Excluded charger | Set to its maximum once, then left alone, and its draw counts as house load | C18 |
 | Master switch | Off: loads back on, charger at its maximum, circuit limit released; on: control comes back | K8 |

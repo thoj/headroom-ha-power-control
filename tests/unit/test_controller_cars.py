@@ -338,3 +338,11 @@ def test_C5_charger_paused_by_us_that_reports_connected_stays_paused() -> None:
     resumed = charging(16)
     state, _, _ = run(config, {"g": resumed}, meter_w=8000, start=T0 + 2 * TEN_S, state=state)
     assert not state.charger("g").paused_by_us
+
+
+def test_S5_a_session_energy_reading_that_lags_does_not_hold_the_charge_back() -> None:
+    # The real chargers' session energy stayed at 0 through 13 minutes of charging (probe,
+    # 0.0.4). The power added up counts; the reading only when it is higher.
+    reading = {"g": replace(charging(16, power_w=6000), session_energy_kwh=0.0)}
+    _, _, result = run(cfg(), reading, minutes=60)
+    assert result.status.cars["car"].soc_pct == pytest.approx(49, abs=0.1)
