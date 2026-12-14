@@ -5,7 +5,7 @@
   "codeowners": ["@thoj"],
   "config_flow": true,
   "dependencies": ["frontend", "http"],
-  "documentation": "https://github.com/thoj/headroom-ha-power-control/tree/main/custom_components/head_probe",
+  "documentation": "https://github.com/thoj/headroom-ha-power-control/tree/main/probe/custom_components/head_probe",
   "integration_type": "service",
   "iot_class": "calculated",
   "issue_tracker": "https://github.com/thoj/headroom-ha-power-control/issues",

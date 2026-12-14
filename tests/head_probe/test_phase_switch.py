@@ -20,7 +20,7 @@ from typing import Any
 
 import pytest
 
-PROBE_DIR = Path(__file__).resolve().parents[2] / "custom_components" / "head_probe"
+PROBE_DIR = Path(__file__).resolve().parents[2] / "probe" / "custom_components" / "head_probe"
 PKG = "custom_components.head_probe"
 
 

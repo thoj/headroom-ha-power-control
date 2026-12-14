@@ -123,7 +123,7 @@ A release needs every automated level green and the level 5 probes passed on the
 
 - [x] What is the simplest way to give the Docker instance a test user and token: a prepared storage folder, or Home Assistant's onboarding API? **Decided, step 4 trial:** the onboarding API. A fresh instance answers in about 6 s, onboarding gives the user and an access token in 3 s more, and the token still works after a real restart. Nothing has to be prepared but `configuration.yaml`.
 - [x] Should the stand-in Easee integration live in this repository, or be shared as its own project? **Decided, step 4:** in this repository, under `tests/docker/standin/`, as the repository layout in Implementation.md has it. It only has to match what Headroom uses.
-- [ ] Who owns the level 5 run before each release, and on which home?
+- [x] Who owns the level 5 run before each release, and on which home? **Decided 2026-12-15:** the owner runs it on the home the step 0 probes ran on (two Easee Home chargers on one 20 A circuit, an amsleser.no Pow-K+ reader, Tibber as operator).
 
 ## Sources
 

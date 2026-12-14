@@ -141,7 +141,7 @@ Every open question in the Requirements tab blocks one step. This table shows wh
 | Thermostat setback, and whether heat pumps count | Step 2 | Your decision |
 | Default hour budget, or always entered by the user | Step 3 | Your decision |
 | How the Docker instance gets its test user, and where the stand-in charger lives | Step 4 | A short trial in step 4 |
-| Who runs the real-home tests, and on which home | Step 5 | Your decision |
+| Who runs the real-home tests, and on which home | Step 5 | Your decision. **Decided 2026-12-15:** the owner, on the home the probes ran on |
 
 ## Repository layout
 
@@ -159,7 +159,7 @@ tests/simulation/    level 2
 tests/homeassistant/ level 3
 tests/docker/        level 4, with the stand-in Easee integration
 tools/probe/         real-charger probe script, level 5
-custom_components/head_probe/  throwaway Home Assistant probe, installed by HACS during step 0
+probe/custom_components/head_probe/  throwaway Home Assistant probe; HACS installed it during step 0, by hand since step 5
 ```
 
 ## Open points

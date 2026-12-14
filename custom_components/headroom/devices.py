@@ -1,7 +1,8 @@
 """Find an Easee charger's entities from its device (C2, E3).
 
-The role matching is the probe's (``head_probe/easee.py``), proven on the real home: exact
-names (translation key, unique id after the serial, entity id) win over entity id suffixes.
+The role matching is the probe's (``probe/custom_components/head_probe/easee.py``), proven on
+the real home: exact names (translation key, unique id after the serial, entity id) win over
+entity id suffixes.
 """
 
 from __future__ import annotations

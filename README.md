@@ -8,11 +8,10 @@ loads and turns down thermostats, while still getting each car charged by its de
 > not yet on a real home. Try it with **Dry run** on. Setup and use are in the
 > [user guide](docs/user-guide.md).
 
-> **HACS installs the probe for now.** HACS manages only the first folder in
-> `custom_components/`, and `head_probe` sorts before `headroom`. While step 0 runs, adding this
-> repository to HACS installs the throwaway probe (see its
-> [README](custom_components/head_probe/README.md)). Deleting `custom_components/head_probe/`
-> after step 0 makes HACS install Headroom again.
+> **HACS installs Headroom.** The throwaway probe from step 0 now lives in `probe/`, out of
+> HACS's way; install it by hand if you need it (see its
+> [README](probe/custom_components/head_probe/README.md)). If HACS installed the probe for you
+> before, its next update replaces the probe with Headroom.
 
 ## Status
 
@@ -47,7 +46,7 @@ tests/card/                   level 3, the status card in Node
 tests/docker/                 level 4: Home Assistant in Docker, stand-in reader and Easee charger
 tools/traceability.py         lists must requirements that have no test
 tools/probe/                  real-charger probe script (step 0)
-custom_components/head_probe/  throwaway Home Assistant probe (step 0)
+probe/custom_components/head_probe/  throwaway Home Assistant probe (step 0), installed by hand
 ```
 
 ## Development

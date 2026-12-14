@@ -1,9 +1,8 @@
 # Home Assistant probe (throwaway)
 
-This is a throwaway integration with the domain `head_probe`. HACS installs it from this
-repository: HACS takes the first folder in `custom_components/`, and `head_probe` sorts before
-`headroom`. It answers the eight Home Assistant questions in
-[step 0 of the implementation plan](../../docs/Implementation.md). None of its code is kept. Only
+This is a throwaway integration with the domain `head_probe`. It lives in `probe/`, out of
+HACS's way, so HACS installs Headroom from this repository; install the probe by hand. It answers the eight Home Assistant questions in
+[step 0 of the implementation plan](../../../docs/Implementation.md). None of its code is kept. Only
 the results table at the bottom is kept, and it goes into the Requirements tab.
 
 The probe reads the meter entities, shows projected hour use, and sets one Easee charger's
@@ -24,7 +23,7 @@ dynamic limit from a number entity. It also records a two-car charging session o
 
 ## Safety
 
-The level 5 rules in [Testing.md](../../docs/Testing.md) apply.
+The level 5 rules in [Testing.md](../../../docs/Testing.md) apply.
 
 - All Easee calls go through `easee.async_call_easee`. It only allows
   `easee.set_charger_dynamic_limit`, `easee.action_command` with `pause` or `resume`, and
@@ -80,10 +79,9 @@ The level 5 rules in [Testing.md](../../docs/Testing.md) apply.
 
 ## Install
 
-1. In HACS, open the menu > **Custom repositories**, add
-   `https://github.com/thoj/headroom-ha-power-control` as type **Integration**, then open it and
-   choose **Download**. Or copy `custom_components/head_probe/` from this repository to
-   `config/custom_components/head_probe/` by hand.
+1. Copy `probe/custom_components/head_probe/` from this repository to
+   `config/custom_components/head_probe/`, and restart Home Assistant. (Until step 5 HACS installed
+   the probe; it now installs Headroom.)
 2. Turn on info logging for the probe in `configuration.yaml`, or use **Enable debug logging**
    on the integration page after setup:
 
