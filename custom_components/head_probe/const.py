@@ -87,6 +87,13 @@ PHASE_MIN_CURRENT_A: Final = 1.0  # below this the phase estimate is left empty
 PHASE_STOPPED_W: Final = 100.0  # charger power at or below this counts as stopped
 PHASE_CHARGING_W: Final = 500.0  # charger power above this counts as charging
 
+# 0 A limit test (manual only): charger dynamic limit to 0 A, then back to the limit it had.
+ZERO_BASELINE_S: Final = 30.0
+ZERO_WATCH_S: Final = 120.0
+ZERO_RESTORE_WATCH_S: Final = 180.0
+ZERO_POLL_S: Final = 2.0
+ZERO_CALL_TIMEOUT_S: Final = 20.0  # two tries and the 5 s pause fit in the 60 s wait at stop
+
 CARD_FILE: Final = "headroom-probe-card.js"
 CARD_URL: Final = f"/{DOMAIN}/{CARD_FILE}"
 CARD_VERSION: Final = "0.0.3"

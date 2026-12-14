@@ -13,9 +13,10 @@ EASEE_DOMAIN: Final = "easee"
 SERVICE_DYNAMIC_LIMIT: Final = "set_charger_dynamic_limit"
 SERVICE_ACTION_COMMAND: Final = "action_command"
 SERVICE_CIRCUIT_DYNAMIC_LIMIT: Final = "set_circuit_dynamic_limit"
-# The probe may only send the charger dynamic limit, action_command with pause or resume
-# (the pause/resume test), and the circuit dynamic limit in the narrow shapes the phase
-# switch test uses (see _check_circuit_dynamic_limit). Everything else is refused.
+# The probe may only send the charger dynamic limit (6 A or more; 0 A only from the 0 A limit
+# test, see _check_charger_dynamic_limit), action_command with pause or resume (the
+# pause/resume test), and the circuit dynamic limit in the narrow shapes the phase switch
+# test uses (see _check_circuit_dynamic_limit). Everything else is refused.
 ALLOWED_SERVICES: Final = frozenset(
     {SERVICE_DYNAMIC_LIMIT, SERVICE_ACTION_COMMAND, SERVICE_CIRCUIT_DYNAMIC_LIMIT}
 )
@@ -40,6 +41,9 @@ CIRCUIT_TTL_FIELD: Final = "time_to_live"
 CIRCUIT_MAX_A: Final = 40
 CIRCUIT_MIN_P1_A: Final = 6  # phase 1 never goes below 6 A, so the circuit never stops
 CIRCUIT_MAX_TTL_MIN: Final = 5  # a call that cuts a phase always expires within 5 minutes
+# set_charger_dynamic_limit: never below 6 A, except exactly 0 A with allow_zero=True, which
+# only the 0 A limit test passes.
+CHARGER_MIN_A: Final = 6
 
 # The three ways the charger can be named in the call (Q1).
 TARGET_STYLES: Final = ("device_id", "target", "charger_id")
@@ -54,14 +58,21 @@ async def async_call_easee(
     service: str,
     data: dict[str, Any],
     target: dict[str, Any] | None = None,
+    *,
+    allow_zero: bool = False,
 ) -> None:
     """Call an allowed Easee action and wait for it. Refuse the max limits, the phase mode
-    and the offline limit, every action_command other than pause and resume, and every
-    circuit dynamic limit other than the phase switch test's two shapes."""
+    and the offline limit, every action_command other than pause and resume, every circuit
+    dynamic limit other than the phase switch test's two shapes, and every charger dynamic
+    limit below 6 A, except exactly 0 A with allow_zero=True (the 0 A limit test only)."""
     if service in FORBIDDEN_SERVICES:
         raise ForbiddenEaseeCallError(f"easee.{service} is forbidden (C4)")
     if service not in ALLOWED_SERVICES:
         raise ForbiddenEaseeCallError(f"easee.{service} is not on the probe's allow list")
+    if allow_zero and service != SERVICE_DYNAMIC_LIMIT:
+        raise ForbiddenEaseeCallError(f"allow_zero is only for {SERVICE_DYNAMIC_LIMIT}")
+    if service == SERVICE_DYNAMIC_LIMIT:
+        _check_charger_dynamic_limit(data, allow_zero=allow_zero)
     if service == SERVICE_ACTION_COMMAND:
         command = data.get(SERVICE_ACTION_COMMAND)
         if command not in ALLOWED_ACTION_COMMANDS:
@@ -71,6 +82,31 @@ async def async_call_easee(
     if service == SERVICE_CIRCUIT_DYNAMIC_LIMIT:
         _check_circuit_dynamic_limit(data, target)
     await hass.services.async_call(EASEE_DOMAIN, service, data, blocking=True, target=target)
+
+
+def _check_charger_dynamic_limit(data: dict[str, Any], *, allow_zero: bool) -> None:
+    """Refuse a charger dynamic limit below 6 A, except exactly 0 A with allow_zero.
+
+    The current must be given as a number (not a string, which Home Assistant would turn
+    into a number after this check).
+    """
+    current = data.get("current")
+    if isinstance(current, bool) or not isinstance(current, int | float):
+        raise ForbiddenEaseeCallError(
+            f"set_charger_dynamic_limit: current must be a number (got {current!r})"
+        )
+    if current >= CHARGER_MIN_A:
+        return
+    if current == 0 and allow_zero:
+        return  # the 0 A limit test, and nothing else
+    if current == 0:
+        raise ForbiddenEaseeCallError(
+            "set_charger_dynamic_limit: 0 A is allowed only from the 0 A limit test"
+        )
+    raise ForbiddenEaseeCallError(
+        f"set_charger_dynamic_limit: {current} A is below {CHARGER_MIN_A} A (only 0 A, and "
+        "only from the 0 A limit test, may go lower)"
+    )
 
 
 def _check_circuit_dynamic_limit(data: dict[str, Any], target: dict[str, Any] | None) -> None:

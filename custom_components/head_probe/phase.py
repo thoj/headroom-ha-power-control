@@ -296,6 +296,8 @@ class PhaseSwitchTest:
             raise _RefusedError("the circuit split test is running")
         if probe.pause.running:
             raise _RefusedError("the pause/resume test is running")
+        if probe.zero.running:
+            raise _RefusedError("the 0 A limit test is running")
         if not hass.services.has_service(EASEE_DOMAIN, SERVICE_CIRCUIT_DYNAMIC_LIMIT):
             raise _RefusedError("easee.set_circuit_dynamic_limit is not available")
         chargers, circuit_id, how = self.circuit_chargers()

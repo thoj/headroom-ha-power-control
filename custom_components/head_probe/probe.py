@@ -80,6 +80,7 @@ from .pause import PauseTest
 from .phase import PhaseSwitchTest
 from .session import ChargerSessions
 from .timeline import UNUSABLE, Timeline
+from .zero import ZeroLimitTest
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -113,6 +114,8 @@ QUESTIONS: dict[str, str] = {
     "freshness rule use last_changed or last_reported?",
     "phase_switch": "When the circuit dynamic limit drops to one phase and comes back, how "
     "fast does each charger switch phases, does charging stop, and does it resume?",
+    "zero_limit": "Does Easee accept a 0 A charger dynamic limit, what does the charger report "
+    "at 0 A, and does charging start again by itself when the limit comes back?",
 }
 # Answer sensor names for the keys that are not Q1 to Q8.
 TITLES: dict[str, str] = {
@@ -123,6 +126,7 @@ TITLES: dict[str, str] = {
     "session": "Session energy",
     "soc": "Car SoC",
     "phase_switch": "Phase switch test",
+    "zero_limit": "0 A limit test",
 }
 
 MAIN = "main"  # key of the charger picked in setup; subentry chargers use the subentry id
@@ -325,6 +329,8 @@ class Probe:
         # Phase switch test: circuit dynamic limit to one phase and back (manual only).
         self.phase = PhaseSwitchTest(self)
         self.circuit_limit_fields: list[str] = []
+        # 0 A limit test: charger dynamic limit to 0 A and back (manual only).
+        self.zero = ZeroLimitTest(self)
         self.timeline.providers["freshness"] = lambda: {
             e: f.to_store() for e, f in self.freshness.items()
         }
@@ -348,6 +354,7 @@ class Probe:
         self.split.warn_if_interrupted()
         self.pause.restore()
         self.phase.restore()
+        self.zero.restore()
         samples = list(self.timeline.samples)
         self.analysis.replay(samples)
         self.sessions.replay(samples)
@@ -378,6 +385,7 @@ class Probe:
     async def async_stop(self) -> None:
         """Abort the manual tests (each restores what it changed), stop listening, write the
         stores (Q6)."""
+        await self.zero.async_stop("unload")
         await self.phase.async_stop("unload")
         await self.pause.async_stop("unload")
         await self.split.async_stop("unload")
@@ -399,6 +407,7 @@ class Probe:
 
     async def _on_ha_stop(self, _event: Event) -> None:
         """Home Assistant does not unload entries when it stops: restore and save here."""
+        await self.zero.async_stop("Home Assistant stopping")
         await self.phase.async_stop("Home Assistant stopping")
         await self.pause.async_stop("Home Assistant stopping")
         await self.split.async_stop("Home Assistant stopping")
@@ -765,6 +774,8 @@ class Probe:
             self.pause.abort(f"charger {charger.label} was removed")
         if charger in self.phase.chargers:
             self.phase.abort(f"charger {charger.label} was removed")
+        if self.zero.charger is charger:
+            self.zero.abort(f"charger {charger.label} was removed")
         _LOGGER.info("Q2 stopped watching charger %s", charger.label)
 
     def split_pair(self) -> list[Charger]:
@@ -997,6 +1008,7 @@ class Probe:
             "session": self._session(),
             "soc": self._soc(),
             "phase_switch": (self.phase.answer(), self.phase.details()),
+            "zero_limit": (self.zero.answer(), self.zero.details()),
         }
         result = {
             key: {"question": QUESTIONS[key], "answer": answer[:255], "details": details}
