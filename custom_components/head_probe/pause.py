@@ -148,6 +148,8 @@ class PauseTest:
             raise _RefusedError("the phase switch test is running")
         if probe.zero.running:
             raise _RefusedError("the 0 A limit test is running")
+        if probe.resume.running:
+            raise _RefusedError("the resume order test is running")
         if not hass.services.has_service(EASEE_DOMAIN, SERVICE_ACTION_COMMAND):
             raise _RefusedError("easee.action_command is not available")
         options = probe.action_command_options

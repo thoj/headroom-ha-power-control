@@ -140,6 +140,7 @@ def _probe(services: FakeServices, chargers: list[Charger]) -> types.SimpleNames
         pause=types.SimpleNamespace(running=False),
         phase=types.SimpleNamespace(running=False),
         zero=types.SimpleNamespace(running=False),
+        resume=types.SimpleNamespace(running=False),
         limit_fields=["current", "device_id", "time_to_live"],
         split_style=lambda: "device_id",
         action_command_options=None,

@@ -78,9 +78,11 @@ from .easee import (
 from .freshness import Freshness
 from .pause import PauseTest
 from .phase import PhaseSwitchTest
+from .plugin import PluginLimits, probe_send_windows
+from .resume import ResumeOrderTest
 from .session import ChargerSessions
 from .timeline import UNUSABLE, Timeline
-from .zero import ZeroLimitTest
+from .zero import ZeroLimitTest, smart_charging_entity
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -116,6 +118,9 @@ QUESTIONS: dict[str, str] = {
     "fast does each charger switch phases, does charging stop, and does it resume?",
     "zero_limit": "Does Easee accept a 0 A charger dynamic limit, what does the charger report "
     "at 0 A, and does charging start again by itself when the limit comes back?",
+    "resume_order": "When a charger dynamic limit is sent right after the easee.action_command "
+    "resume call returns, does it survive, or does the 32 A Easee sets on resume win?",
+    "plugin_limits": "What sets the charger dynamic limit right after plug-in, and to what?",
 }
 # Answer sensor names for the keys that are not Q1 to Q8.
 TITLES: dict[str, str] = {
@@ -127,6 +132,8 @@ TITLES: dict[str, str] = {
     "soc": "Car SoC",
     "phase_switch": "Phase switch test",
     "zero_limit": "0 A limit test",
+    "resume_order": "Resume order test",
+    "plugin_limits": "Plug-in limits",
 }
 
 MAIN = "main"  # key of the charger picked in setup; subentry chargers use the subentry id
@@ -331,6 +338,10 @@ class Probe:
         self.circuit_limit_fields: list[str] = []
         # 0 A limit test: charger dynamic limit to 0 A and back (manual only).
         self.zero = ZeroLimitTest(self)
+        # Resume order test: pause, resume plus a limit at once, limit back (manual only).
+        self.resume = ResumeOrderTest(self)
+        # Plug-in limits: dynamic limit changes after each plug-in (passive).
+        self.plugins = PluginLimits(self.timeline)
         self.timeline.providers["freshness"] = lambda: {
             e: f.to_store() for e, f in self.freshness.items()
         }
@@ -355,10 +366,12 @@ class Probe:
         self.pause.restore()
         self.phase.restore()
         self.zero.restore()
+        self.resume.restore()
         samples = list(self.timeline.samples)
         self.analysis.replay(samples)
         self.sessions.replay(samples)
-        self.timeline.listeners += [self.analysis.feed, self.sessions.feed]
+        self.plugins.replay(samples)
+        self.timeline.listeners += [self.analysis.feed, self.sessions.feed, self.plugins.feed]
         self.timeline.marker("start")
         hass = self.hass
         self.timeline.register(self.power_entity, None, "meter_power")
@@ -385,6 +398,7 @@ class Probe:
     async def async_stop(self) -> None:
         """Abort the manual tests (each restores what it changed), stop listening, write the
         stores (Q6)."""
+        await self.resume.async_stop("unload")
         await self.zero.async_stop("unload")
         await self.phase.async_stop("unload")
         await self.pause.async_stop("unload")
@@ -407,6 +421,7 @@ class Probe:
 
     async def _on_ha_stop(self, _event: Event) -> None:
         """Home Assistant does not unload entries when it stops: restore and save here."""
+        await self.resume.async_stop("Home Assistant stopping")
         await self.zero.async_stop("Home Assistant stopping")
         await self.phase.async_stop("Home Assistant stopping")
         await self.pause.async_stop("Home Assistant stopping")
@@ -686,6 +701,9 @@ class Probe:
             if entity_id := roles.get(role):
                 self.timeline.register(entity_id, label, role)
                 self._timeline_add(entity_id, hass.states.get(entity_id), initial=True)
+        if smart := smart_charging_entity(charger):  # for the plug-in limits summary
+            self.timeline.register(smart, label, "smart_charging")
+            self._timeline_add(smart, hass.states.get(smart), initial=True)
         fresh = []
         for role in FRESHNESS_ROLES:
             if entity_id := roles.get(role):
@@ -776,6 +794,8 @@ class Probe:
             self.phase.abort(f"charger {charger.label} was removed")
         if self.zero.charger is charger:
             self.zero.abort(f"charger {charger.label} was removed")
+        if self.resume.charger is charger:
+            self.resume.abort(f"charger {charger.label} was removed")
         _LOGGER.info("Q2 stopped watching charger %s", charger.label)
 
     def split_pair(self) -> list[Charger]:
@@ -1009,6 +1029,8 @@ class Probe:
             "soc": self._soc(),
             "phase_switch": (self.phase.answer(), self.phase.details()),
             "zero_limit": (self.zero.answer(), self.zero.details()),
+            "resume_order": (self.resume.answer(), self.resume.details()),
+            "plugin_limits": self._plugin_limits(),
         }
         result = {
             key: {"question": QUESTIONS[key], "answer": answer[:255], "details": details}
@@ -1262,6 +1284,10 @@ class Probe:
             ),
         }
         return self.sessions.session_answer(), details
+
+    def _plugin_limits(self) -> tuple[str, dict[str, Any]]:
+        windows = probe_send_windows(self)
+        return self.plugins.answer(windows), self.plugins.details(windows)
 
     def _soc(self) -> tuple[str, dict[str, Any]]:
         now = dt_util.utcnow().timestamp()

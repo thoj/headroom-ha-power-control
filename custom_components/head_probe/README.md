@@ -13,9 +13,10 @@ dynamic limit from a number entity. It also records a two-car charging session o
 - **Answer sensors:** `sensor.headroom_probe_q1_answer` to `sensor.headroom_probe_q8_answer`,
   plus, for the two-car session and the Step 2 checks, `sensor.headroom_probe_circuit_answer`,
   `_pause_test_answer`, `_status_values_answer`, `_power_freshness_answer`,
-  `_session_energy_answer`, `_car_soc_answer`, `_phase_switch_test_answer` and
-  `_0_a_limit_test_answer` (all diagnostic). The state is a short answer. The `details` attribute holds the measurements. Details are left out of
-  the recorder.
+  `_session_energy_answer`, `_car_soc_answer`, `_phase_switch_test_answer`,
+  `_0_a_limit_test_answer`, `_resume_order_test_answer` and `_plug_in_limits_answer` (all
+  diagnostic). The state is a short answer. The `details` attribute holds the measurements.
+  Details are left out of the recorder.
 - **Log lines:** every line starts with `Q1` to `Q8`.
 - **Report:** the **Log probe report** button writes all answers, the circuit summary
   included, to the log and to a notification. **Download diagnostics** on the integration page
@@ -41,12 +42,13 @@ The level 5 rules in [Testing.md](../../docs/Testing.md) apply.
   Equal phases (the restore) may have any time to live, 0 included.
 - The probe sends nothing by itself. A limit is sent only when someone changes the number or
   presses a button. The control-like step computes `would_set_a` but never sends it. Watching
-  both chargers and recording the timeline sends nothing.
+  both chargers, recording the timeline and the plug-in limits summary send nothing.
 - **Run circuit split test** is the only button that sends limits to the second charger. It
   never sets less than 6 A or more than a charger's starting limit, sends no time to live (even
   if one is set in the options), and always puts both starting limits back.
-- **Run pause/resume test** is the only button that sends `pause` and `resume`. It always
-  sends `resume` at the end, and at once when it is aborted.
+- **Run pause/resume test** and **Run resume order test** are the only buttons that send
+  `pause` and `resume`. The pause/resume test always sends `resume` at the end, and at once when
+  it is aborted.
 - **Run phase switch test** is the only button that sends the circuit dynamic limit. It sends
   the phase cut with a 5 minute time to live and always sends the restore (all three phases at
   the circuit rating, no time to live) afterwards, at once if a call fails or the test is
@@ -58,7 +60,18 @@ The level 5 rules in [Testing.md](../../docs/Testing.md) apply.
   call; if Home Assistant dies mid-test, the next start warns and sends nothing. A charger
   dynamic limit sent with no time to live does not end by itself, so the limit must then be
   set back by hand.
-- Only one of the four tests (split, pause/resume, phase switch, 0 A limit) runs at a time.
+- **Run resume order test** runs only when pressed, only on the charger picked in setup, and
+  only while it charges. It sends `pause`, `resume`, then a dynamic limit of 8 A (7 A if the
+  limit was 8 A) with no time to live, then the limit it read before the pause. It sends nothing
+  below 6 A and needs no change to the guard. Whenever the pause was attempted, the limit from
+  before is sent back (one retry), also when a call fails, and at once on a second press, on
+  unload and when Home Assistant stops. If the charger may still be paused (resume not sent, or
+  it failed), it sends `resume` first (one retry) and waits up to 10 s for the reported limit to
+  change. A marker is saved just before the pause; if Home Assistant dies mid-test, the next
+  start warns and sends nothing. Check then that the charger is resumed and set its limit back
+  by hand.
+- Only one of the five tests (split, pause/resume, phase switch, 0 A limit, resume order) runs
+  at a time.
 - The limit goes out without a time to live, as U5 requires. You can set a time to live in the
   options.
 - The first dynamic limit the charger reports is stored as `initial_limit` and logged as a
@@ -104,8 +117,8 @@ the **+** menu if it is not there). Without anyone doing anything it records:
 
 - **Timeline:** every state change of each charger's status, power, current, output limit,
   dynamic charger limit, reason for no current, phase mode, online, session energy and
-  lifetime energy entities, of the meter power entity, and of the car state of charge sensors
-  picked in the options. `unavailable` and `unknown` are recorded as states. Changes of
+  lifetime energy entities, of each charger's smart charging switch (when it has one), of the
+  meter power entity, and of the car state of charge sensors picked in the options. `unavailable` and `unknown` are recorded as states. Changes of
   attributes only are counted, not recorded.
 - **Flapping:** each change to unavailable or unknown is counted per entity, with its time and
   how long it lasted. Changes within 10 s of each other count as one burst. Q2 shows the totals.
@@ -131,6 +144,8 @@ the **+** menu if it is not there). Without anyone doing anything it records:
   unchanged while still being written, unavailable spells, and whether it updates while a car
   charges. The answer says whether the 6 hour freshness rule should use `last_changed` or
   `last_reported`.
+- **Plug-in limits** (`sensor.headroom_probe_plug_in_limits_answer`): see
+  [Plug-in limits](#plug-in-limits).
 
 Before the session:
 
@@ -188,7 +203,7 @@ power and current):
 2. Press **Run phase switch test**. It refuses, with a notification and the reason in the
    answer sensor, if no charger on the circuit has a car connected (status `awaiting_start`,
    `charging`, `completed`, `ready_to_charge`, `awaiting_authorization` or `de_authorizing`), if
-   the split, pause/resume or 0 A limit test is running, or if
+   the split, pause/resume, 0 A limit or resume order test is running, or if
    `easee.set_circuit_dynamic_limit` is missing.
 3. It records both chargers on the circuit every 2 s: 30 s baseline, then it sends
    `easee.set_circuit_dynamic_limit` with `device_id` (of the charger picked in setup; easee_hass
@@ -250,7 +265,7 @@ usual (on, Tibber), with someone present:
    in `before.missing_or_disabled` which ones are still missing. The smart charging switch is
    recorded too when it is found.
 2. Press **Run 0 A limit test**. It refuses, with a notification and the reason in the answer
-   sensor, if the pause/resume, phase switch or split test is running, if
+   sensor, if the pause/resume, phase switch, split or resume order test is running, if
    `easee.set_charger_dynamic_limit` is missing, if the charger is not charging (status
    `charging` and power above 0.5 kW), or if its dynamic limit cannot be read or is below 6 A.
 3. It records the charger every 2 s (only rows where something changed): 30 s baseline. Then
@@ -282,10 +297,110 @@ restore), `status_charging_after_s`, `limit_back_after_s`, `status_sequence` per
 `limit_back_at_end`. `calls` has each call with its exact data, time and any error;
 `timeline` (columns in `timeline_columns`) has every row that changed.
 
+### Resume order test
+
+What it answers: on the real home, `easee.action_command` `pause` set the charger dynamic limit
+to 0 A, and `resume` set it to 32 A about 2 s after the call (the call took about 270 ms), not
+back to what it was. Headroom therefore resumes first and sends its own limit at the next 10 s
+step, because a limit sent before the resume is overwritten. This test checks what happens to a
+limit sent the moment the resume call returns: does it survive, or does Easee's 32 A land after
+it and win?
+
+Safety rules:
+
+- It runs only when **Run resume order test** is pressed, never by itself, on the charger picked
+  in setup (Høyre), with the charger named as the other limit calls name it (`device_id` on the
+  real home). `pause` and `resume` go with `device_id`, like the pause/resume test.
+- Everything goes through the guard unchanged. X is 8 A (7 A when the limit before is 8 A), so
+  it differs from the limit before and from 32 A and is never below 6 A.
+- The limit read just before the pause (L0) is always sent back, with no time to live and one
+  retry, whenever the pause was attempted: also when a call fails or times out, and at once on a
+  second press, on unload and when Home Assistant stops. If the charger may still be paused
+  (resume not sent, or it failed), `resume` is sent first (one retry) and the reported limit gets
+  up to 10 s to change before L0 goes out, so L0 is not overwritten.
+- Nothing is sent after a restart mid-test. The next start shows a warning: check in the Easee
+  app that the charger is resumed, and set its dynamic limit back to L0 by hand (or with the
+  probe's **Charger dynamic limit** number).
+
+Run it once with a car charging on Høyre and smart charging as usual (on, Tibber), with someone
+present:
+
+1. Enable the charger's **dynamic charger limit**, **reason for no current**, **current** and
+   **output limit** entities if they are still disabled, then reload the probe.
+2. Press **Run resume order test**. It refuses, with a notification and the reason in the answer
+   sensor, if the pause/resume, phase switch, split or 0 A limit test is running, if
+   `easee.action_command` or `easee.set_charger_dynamic_limit` is missing, if `action_command`
+   does not list `pause` and `resume`, if the charger is not charging (status `charging` and
+   power above 0.5 kW), or if its dynamic limit cannot be read or is below 6 A.
+3. It records the charger every second (only rows where something changed) and every change of
+   the dynamic limit, status, reason for no current and output limit as it happens (timed to
+   0.01 s, so a value that lasts less than a second still shows): 20 s baseline. Then it reads
+   L0 again, saves the marker and sends `pause`. It watches 45 s, then sends `resume` and, as
+   soon as that call returns, `easee.set_charger_dynamic_limit` with `current: X` and no
+   `time_to_live`. Nothing runs between the two calls. It watches 90 s, then sends L0 back the
+   same way (for example `current: 20`). If charging stopped during the baseline, it stops
+   without sending anything.
+4. Each row has status, power (W), current, reported dynamic limit, output limit, reason for no
+   current and smart charging.
+5. Press the button again to resume (if needed) and put the limit back at once.
+
+What to send back: the state of `sensor.headroom_probe_resume_order_test_answer`, and its
+`details` attribute, or `summaries.resume_order.details` from the diagnostics download (`last`
+is the last test in full, `earlier` holds summaries of up to 4 earlier ones). The summary has:
+
+- `limit_after_resume_sequence`: `[seconds, value]` pairs counted from the start of the resume
+  call, beginning with the value just before it (0 A after the pause).
+- `final_limit_a` and `x_survived`: true if the reported limit settled on X and stayed there to
+  the end of the 90 s, false if it ended at 32 A or anything else, empty if the 90 s were cut
+  short. `x_seen` and `x_settled_after_s` too.
+- `saw_32`, `saw_32_after_s` (first time) and `saw_32_times_s`.
+- `resume_call_ms`, `x_sent_ms_after_resume_call` and `x_returned_ms_after_resume_call`; each
+  call in `calls` also has `ms_from_resume_call`.
+- `charging_back` and `charging_back_after_s` (power above 0.5 kW after resume),
+  `status_charging_after_s`, `reason_sequence_after_resume`, `output_limit_sequence_after_resume`.
+- `status_sequence` per window (baseline, paused, after_resume, restore).
+- `limit_before_a` (L0), `restored_value_a`, `restored`, `restore` (whether resume was sent
+  first, how long the limit took to change, how L0 went), `limit_at_end_a` and
+  `limit_back_at_end`.
+
+### Plug-in limits
+
+What it answers: a few seconds after each plug-in on the real home, something other than the
+probe (Tibber or Easee smart charging) set the dynamic limit to 4 A, which stopped charging
+(`awaiting_start`, `max_dynamic_charger_current_too_low`); 15 to 30 s later it set 20 A on both
+chargers at once and charging started. This summary records that pattern for every plug-in. It
+is passive and sends nothing.
+
+It is built from the timeline, like the status and session summaries, when the probe starts and
+then live. A plug-in is a charger's status leaving `disconnected`. For the first 5 minutes after
+it, each change of the reported dynamic limit is listed with the seconds from plug-in, the
+status and reason for no current known at that moment, and whether the probe sent it. The first
+time the status says `charging` is recorded, and so is the smart charging switch at plug-in when
+the charger has one (`switch.<charger>_smart_charging`, recorded in the timeline from 0.0.6 on).
+`unavailable` keeps the last value, so a flap is not a change. A restart closes an open
+plug-in, and a status change right after a restart does not count as one. The last 10 plug-ins
+per charger are kept.
+
+A change is marked `probe` when a probe test (split, pause/resume, phase switch, 0 A limit,
+resume order) was running on that charger at the time, from its start to 30 s after its end, or
+when a probe limit call (the number, **Test all targets**, **Restore initial limit**, the split
+test) went to that charger up to 30 s before. Otherwise it is `other`. This uses what the probe
+already records: the tests' kept results (with start and end times) and the last 30 limit calls.
+Limit calls are only known since the last restart, so a number change before a restart counts
+as `other`.
+
+The answer has one line per charger for its latest plug-in, for example
+`Høyre 17:32: 32 > 4 @5 s (other) > 20 @17 s (other); charging @21 s`. What to send back:
+`summaries.plugin_limits.details` from the diagnostics download: `per_charger` lists each
+plug-in with `limit_at_plug_in_a`, `smart_charging_at_plug_in`, `changes` (`after_s`, `from_a`,
+`to_a`, `status`, `reason_no_current`, `by`, `probe_sends`), `charging_after_s` and
+`unplugged_after_s`; `probe_sends` lists the probe send windows used.
+
 After the session, press **Log probe report** and download diagnostics. The circuit summary
 and the split test results are under `summaries.circuit`, the pause/resume test under
 `summaries.pause`, the phase switch test under `summaries.phase_switch`, the 0 A limit test under
-`summaries.zero_limit`, the other Step 2 checks under `summaries.status`, `summaries.freshness`,
+`summaries.zero_limit`, the resume order test under `summaries.resume_order`, the plug-in
+limits under `summaries.plugin_limits`, the other Step 2 checks under `summaries.status`, `summaries.freshness`,
 `summaries.session` and `summaries.soc`, and the timeline and flapping counts under
 `timeline`.
 
@@ -335,6 +450,13 @@ and the split test results are under `summaries.circuit`, the pause/resume test 
   its last 5 results and a marker written just before the 0 A call kept in the timeline's
   store. It calls `easee.async_call_easee` directly with `allow_zero=True` for the 0 A call
   only, not through the number's code path.
+- **Resume order test:** built like the 0 A limit test, polling every second, plus a state
+  change listener on the dynamic limit, status, reason for no current and output limit. Its last
+  5 results (the last in full, earlier ones as summaries) and a marker written just before the
+  pause are kept in the timeline's store. It calls `easee.async_call_easee` directly; the X call
+  is awaited straight after the resume call, with nothing in between.
+- **Plug-in limits:** fed every timeline sample, like the status and session summaries. Probe
+  sends are matched when the summary is shown, from the kept test results and the limit calls.
 - **Control-like step:** `async_track_time_interval` every 10 s, plus
   `async_track_state_change_event` and `async_track_state_report_event` on the meter entities.
 - **Test card:** `hass.http.async_register_static_paths([StaticPathConfig(...)])` in `async_setup`.

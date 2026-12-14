@@ -277,6 +277,8 @@ class ZeroLimitTest:
             raise _RefusedError("the pause/resume test is running")
         if probe.phase.running:
             raise _RefusedError("the phase switch test is running")
+        if probe.resume.running:
+            raise _RefusedError("the resume order test is running")
         if not hass.services.has_service(EASEE_DOMAIN, SERVICE_DYNAMIC_LIMIT):
             raise _RefusedError(f"easee.{SERVICE_DYNAMIC_LIMIT} is not available")
         chargers = list(probe.chargers.values())

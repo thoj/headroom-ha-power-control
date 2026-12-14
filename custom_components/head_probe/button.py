@@ -1,6 +1,7 @@
 """Buttons: test every way of naming the charger, restore its limit, log the report, and
-run the circuit split test, the pause/resume test, the phase switch test and the 0 A limit
-test. Only presses (and the number) send anything to a charger or circuit."""
+run the circuit split test, the pause/resume test, the phase switch test, the 0 A limit test
+and the resume order test. Only presses (and the number) send anything to a charger or
+circuit."""
 
 from __future__ import annotations
 
@@ -35,6 +36,7 @@ async def async_setup_entry(
             PauseTestButton(probe),
             PhaseSwitchTestButton(probe),
             ZeroLimitTestButton(probe),
+            ResumeOrderTestButton(probe),
         ]
     async_add_entities(buttons)
 
@@ -127,6 +129,23 @@ class ZeroLimitTestButton(ProbeEntity, ButtonEntity):
     async def async_press(self) -> None:
         """Start or abort. The test runs in the background."""
         await self.probe.zero.async_press()
+
+
+class ResumeOrderTestButton(ProbeEntity, ButtonEntity):
+    """Pause the first watched charger, resume it and send a dynamic limit the moment resume
+    returns, record 90 s, then put the limit from before back.
+
+    Refused unless that charger is charging, its limit can be read and no other test runs.
+    Pressing it again resumes (if needed) and puts the limit back at once.
+    """
+
+    def __init__(self, probe: Probe) -> None:
+        """Create."""
+        super().__init__(probe, "resume_order_test", "Run resume order test")
+
+    async def async_press(self) -> None:
+        """Start or abort. The test runs in the background."""
+        await self.probe.resume.async_press()
 
 
 class ReportButton(ProbeEntity, ButtonEntity):

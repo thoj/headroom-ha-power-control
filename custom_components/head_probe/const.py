@@ -94,6 +94,26 @@ ZERO_RESTORE_WATCH_S: Final = 180.0
 ZERO_POLL_S: Final = 2.0
 ZERO_CALL_TIMEOUT_S: Final = 20.0  # two tries and the 5 s pause fit in the 60 s wait at stop
 
+# Resume order test (manual only): pause, resume, and a charger dynamic limit X sent right after
+# the resume call returns. Does X survive, or does the 32 A Easee sets on resume win?
+RESUME_ORDER_BASELINE_S: Final = 20.0
+RESUME_ORDER_PAUSE_WATCH_S: Final = 45.0
+RESUME_ORDER_WATCH_S: Final = 90.0
+RESUME_ORDER_POLL_S: Final = 1.0
+RESUME_ORDER_SETTLE_S: Final = 10.0  # restore: wait this long at most for resume to show
+# Restore worst case: 2 resumes and 2 limits of 10 s, two 5 s pauses and the 10 s settle = 60 s,
+# within the 75 s wait at stop.
+RESUME_ORDER_CALL_TIMEOUT_S: Final = 10.0
+RESUME_ORDER_STOP_WAIT_S: Final = 75.0
+RESUME_ORDER_X_A: Final = 8
+RESUME_ORDER_X_ALT_A: Final = 7  # used when the limit before the test is 8 A
+EASEE_RESUME_A: Final = 32  # the charger dynamic limit Easee set on resume on the real home
+
+# Plug-in limits summary (passive): dynamic limit changes in the first minutes after plug-in.
+PLUGIN_WINDOW_S: Final = 300.0
+PLUGINS_KEPT: Final = 10  # per charger
+PROBE_SEND_TAIL_S: Final = 30.0  # a change this long after a probe send still counts as probe
+
 CARD_FILE: Final = "headroom-probe-card.js"
 CARD_URL: Final = f"/{DOMAIN}/{CARD_FILE}"
 CARD_VERSION: Final = "0.0.3"

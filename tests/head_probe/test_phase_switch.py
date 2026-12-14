@@ -197,6 +197,7 @@ def _probe(services: FakeServices, chargers: list[FakeCharger]) -> types.SimpleN
         split=types.SimpleNamespace(running=False),
         pause=types.SimpleNamespace(running=False),
         zero=types.SimpleNamespace(running=False),
+        resume=types.SimpleNamespace(running=False),
         circuit_limit_fields=["current_p1", "current_p2", "current_p3", "device_id"],
     )
     probe.circuit_ids = lambda: {
