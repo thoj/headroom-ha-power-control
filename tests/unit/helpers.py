@@ -33,6 +33,7 @@ def garage(**kwargs: Any) -> ChargerConfig:
 def config(
     budget: float = 10.0, chargers: Iterable[ChargerConfig] | None = None, **kwargs: Any
 ) -> ControlConfig:
+    kwargs.setdefault("safety_net", False)  # The safety net has tests of its own.
     return ControlConfig(
         BudgetConfig(budget, **kwargs.pop("budget_kwargs", {})),
         tuple(chargers) if chargers is not None else (garage(),),

@@ -9,13 +9,31 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from .core.model import Command, PauseCharger, ResumeCharger, SetChargerLimit
+from .core.model import (
+    Command,
+    PauseCharger,
+    PhaseMode,
+    ResumeCharger,
+    SetChargerLimit,
+    SetChargerPhaseMode,
+    SetCircuitLimit,
+    SetCircuitOfflineLimit,
+)
 
 DOMAIN = "easee"
 
 SET_CHARGER_DYNAMIC_LIMIT = "set_charger_dynamic_limit"
 SET_CIRCUIT_DYNAMIC_LIMIT = "set_circuit_dynamic_limit"
+SET_CIRCUIT_OFFLINE_LIMIT = "set_circuit_offline_limit"
+SET_CHARGER_PHASE_MODE = "set_charger_phase_mode"
 ACTION_COMMAND = "action_command"
+
+# easee_hass services.yaml: phase_mode is one of 1_phase, auto_phase and 3_phase.
+EASEE_PHASE_MODE = {
+    PhaseMode.ONE: "1_phase",
+    PhaseMode.THREE: "3_phase",
+    PhaseMode.SWITCHABLE: "auto_phase",  # TODO(probe): confirm auto, not 3 phase, switches.
+}
 
 # C4: the integration warns against automated use of these. Headroom never calls them.
 FORBIDDEN_SERVICES = frozenset({"set_charger_max_limit", "set_circuit_max_limit"})
@@ -49,5 +67,20 @@ def to_service_call(command: Command, charger_id: str) -> ServiceCall:
         case ResumeCharger():
             return ServiceCall(
                 DOMAIN, ACTION_COMMAND, {"charger_id": charger_id, "action_command": "resume"}
+            )
+        case SetCircuitLimit(currents_a=(p1, p2, p3), ttl_minutes=ttl):
+            # U6: the safety net carries a time to live, in minutes; 0 means no expiry.
+            data = {"charger_id": charger_id, "current_p1": p1, "current_p2": p2}
+            return ServiceCall(
+                DOMAIN, SET_CIRCUIT_DYNAMIC_LIMIT, {**data, "current_p3": p3, "time_to_live": ttl}
+            )
+        case SetCircuitOfflineLimit(currents_a=(p1, p2, p3)):
+            data = {"charger_id": charger_id, "current_p1": p1, "current_p2": p2}
+            return ServiceCall(DOMAIN, SET_CIRCUIT_OFFLINE_LIMIT, {**data, "current_p3": p3})
+        case SetChargerPhaseMode(phase_mode=mode):
+            return ServiceCall(
+                DOMAIN,
+                SET_CHARGER_PHASE_MODE,
+                {"charger_id": charger_id, "phase_mode": EASEE_PHASE_MODE[mode]},
             )
     raise TypeError(f"no Easee action for {command!r}")

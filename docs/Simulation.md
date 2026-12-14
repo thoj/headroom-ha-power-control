@@ -74,6 +74,8 @@ Version 1 starts with these scenarios. The last column names the requirements ea
 | Meter goes silent | Safe mode starts within 60 seconds | M5, K6 |
 | Addon stops | Circuit falls to the offline limit when the time to live runs out | U6, U7 |
 | Charger reboots, cable plugged in | Limits are sent again | U9 |
+| Car on one phase | A 1 phase car at a 3 phase charger counts 230 W per ampere, from power against current | C6, C11 |
+| Safety net off | No circuit limit is sent to a charger that does not switch phases | U10 |
 | Car is offline | Plan uses the assumed charge and the assumption never ends the session | S3, S5, S7 |
 | Restart in the middle of an hour | Hour total, shed loads and stored targets come back, and nothing is left off | N3, L8, T10 |
 | Last minutes of the hour | No increase in the last 5 minutes and no spike into the next hour | K5 |
@@ -91,6 +93,7 @@ These rules are checked at every tick of every run, whatever the scenario. A run
 - No charger is updated sooner than the minimum interval, except for a budget reduction.
 - No update repeats the value the charger already reports, except a time to live renewal.
 - No phase change comes within 10 minutes of the one before.
+- No circuit limit runs out while the addon runs, and every safety net carries a time to live.
 - No load is off longer than its maximum off time, and no thermostat is down longer than its maximum.
 - No thermostat stays turned down once its room is below the lowest room temperature.
 - No load is turned on that the addon did not turn off.

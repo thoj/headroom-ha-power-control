@@ -1,0 +1,21 @@
+# A switchable charger under a tight budget. When 6 A on 3 phases no longer fits but 6 A
+# on 1 phase does, the circuit limit moves it to 1 phase instead of pausing it. Once 3
+# phases fit again for 5 minutes it goes back, and it never changes phase more than once
+# in 10 minutes. Covers C8, C9 and C10.
+name: switchable charger
+start: "2026-01-15T17:00:00"
+end: "20:00"
+hour_budget_kwh: 5
+house_base_w: 1000
+chargers:
+  - name: garage
+    phase_mode: switchable
+    car: {capacity_kwh: 100, charge: 20, target: 100}
+events:
+  - at: "17:30"
+    house_load_w: 2000
+    for_minutes: 45
+expect:
+  hours_over_budget: 0
+  min_phase_changes: 2
+  max_pauses: 0

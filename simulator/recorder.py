@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from custom_components.headroom.core.model import ChargerCommand, SheddingCommand
+from custom_components.headroom.core.model import ChargerCommand, SetCircuitLimit, SheddingCommand
 
 
 @dataclass(frozen=True)
@@ -18,6 +18,7 @@ class ChargerRow:
     power_w: float
     soc_pct: float | None
     deadline: str | None = None
+    phases: int = 3
 
 
 @dataclass(frozen=True)
@@ -69,6 +70,7 @@ class Recorder:
     notifications: list[tuple[datetime, str]] = field(default_factory=list)
     shed_sent: list[tuple[datetime, SheddingCommand]] = field(default_factory=list)
     minutes_off: dict[str, float] = field(default_factory=dict)
+    circuit_sent: list[tuple[datetime, SetCircuitLimit]] = field(default_factory=list)
 
     def figures(self, budget_kwh: float, deadlines_met: dict[str, bool]) -> Figures:
         totals = list(self.window_totals.values())
@@ -109,6 +111,7 @@ class Recorder:
                     f"{cid}_power_w",
                     f"{cid}_soc_pct",
                     f"{cid}_deadline",
+                    f"{cid}_phases",
                 ]
             writer.writerow([*header, *item_ids, "commands"])
             for row in self.rows:
@@ -132,9 +135,10 @@ class Recorder:
                             round(c.power_w),
                             None if c.soc_pct is None else round(c.soc_pct, 2),
                             c.deadline,
+                            c.phases,
                         ]
                         if c
-                        else [None] * 6
+                        else [None] * 7
                     )
                 values += [row.items.get(iid) for iid in item_ids]
                 writer.writerow([*values, " | ".join(row.commands)])

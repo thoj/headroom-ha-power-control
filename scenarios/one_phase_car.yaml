@@ -1,0 +1,14 @@
+# A car that charges on 1 phase only, at a 3 phase charger that reports its current.
+# Power against current shows 1 phase, so each ampere counts as 230 W, not 398 W, and the
+# car gets the current the budget really has room for. Covers C6 and C11.
+name: car on one phase
+start: "2026-01-15T17:00:00"
+end: "20:00"
+hour_budget_kwh: 4
+house_base_w: 1500
+chargers:
+  - name: garage
+    car: {capacity_kwh: 100, charge: 20, target: 100, phases: 1}
+expect:
+  hours_over_budget: 0
+  highest_hour_at_least: 3.4

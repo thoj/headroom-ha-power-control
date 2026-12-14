@@ -26,6 +26,20 @@ DEFAULT_MIN_UPDATE_INTERVAL = timedelta(seconds=30)
 READBACK_WAIT = timedelta(seconds=30)
 MAX_RESENDS = 3
 
+# Phase switching (C8 to C10).
+PHASE_UP_HOLD = timedelta(minutes=5)  # C9: room for the 3 phase minimum this long first.
+PHASE_CHANGE_GAP = timedelta(minutes=10)  # C10: at most one phase change this often.
+# Below this ratio of power to (current x 230 V) a charger runs on 1 phase: 3 phases give
+# 1.73 on a 230 V IT grid and 3.0 on a 400 V TN grid.
+ONE_PHASE_RATIO = 1.4
+PHASE_SEEN_MIN_W = 500.0  # Too little power to tell the phases apart below this.
+
+# Safety net (U6, U7): the circuit dynamic limit with a time to live, renewed in time.
+DEFAULT_CIRCUIT_TTL = timedelta(minutes=15)
+# Renewed this long before it runs out, or a third of the time to live if that is shorter,
+# so a short time to live is not renewed at every step.
+TTL_RENEW_BEFORE = timedelta(minutes=5)
+
 # K4: an increase needs room that has lasted this long.
 INCREASE_HOLD = timedelta(seconds=60)
 

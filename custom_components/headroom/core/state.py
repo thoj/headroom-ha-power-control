@@ -33,9 +33,15 @@ class ChargerState:
     raise_floor_a: int | None = None
     under_draw_since: datetime | None = None
     not_drawing_since: datetime | None = None
+    phases_seen: int | None = None  # From power against current; 1 for a 1 phase car (C11).
+    last_status: str | None = None  # U9: to see a cable plugged in.
+    last_online: bool | None = None  # U9: to see a charger come back after a restart.
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            "phases_seen": self.phases_seen,
+            "last_status": self.last_status,
+            "last_online": self.last_online,
             "under_draw_since": _iso(self.under_draw_since),
             "not_drawing_since": _iso(self.not_drawing_since),
             "last_sent_a": self.last_sent_a,
@@ -59,6 +65,43 @@ class ChargerState:
             raise_floor_a=data.get("raise_floor_a"),
             under_draw_since=_dt(data.get("under_draw_since")),
             not_drawing_since=_dt(data.get("not_drawing_since")),
+            phases_seen=data.get("phases_seen"),
+            last_status=data.get("last_status"),
+            last_online=data.get("last_online"),
+        )
+
+
+@dataclass
+class CircuitState:
+    """One Easee circuit: the phases it is on and the circuit limit last sent (C8, U6)."""
+
+    phases: int = 3
+    phase_changed_at: datetime | None = None
+    three_fits_since: datetime | None = None  # C9
+    sent_a: tuple[int, int, int] | None = None
+    sent_at: datetime | None = None
+    resend_reason: str | None = None  # U9: send again at once, and why.
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "phases": self.phases,
+            "phase_changed_at": _iso(self.phase_changed_at),
+            "three_fits_since": _iso(self.three_fits_since),
+            "sent_a": None if self.sent_a is None else list(self.sent_a),
+            "sent_at": _iso(self.sent_at),
+            "resend_reason": self.resend_reason,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> CircuitState:
+        sent = data.get("sent_a")
+        return cls(
+            phases=int(data.get("phases", 3)),
+            phase_changed_at=_dt(data.get("phase_changed_at")),
+            three_fits_since=_dt(data.get("three_fits_since")),
+            sent_a=None if sent is None else (int(sent[0]), int(sent[1]), int(sent[2])),
+            sent_at=_dt(data.get("sent_at")),
+            resend_reason=data.get("resend_reason"),
         )
 
 
@@ -175,6 +218,7 @@ class ControlState:
     chargers: dict[str, ChargerState] = field(default_factory=dict)
     cars: dict[str, CarState] = field(default_factory=dict)
     shed: dict[str, ShedState] = field(default_factory=dict)
+    circuits: dict[str, CircuitState] = field(default_factory=dict)
     nothing_left_window: datetime | None = None
     # B7: this month's day peaks by local ISO date, and the clock hour being added up.
     day_peaks: tuple[tuple[str, float], ...] = ()
@@ -189,7 +233,12 @@ class ControlState:
         clone.chargers = {k: copy.copy(v) for k, v in self.chargers.items()}
         clone.cars = {k: copy.copy(v) for k, v in self.cars.items()}
         clone.shed = {k: copy.copy(v) for k, v in self.shed.items()}
+        clone.circuits = {k: copy.copy(v) for k, v in self.circuits.items()}
         return clone
+
+    def circuit(self, circuit_id: str) -> CircuitState:
+        """The state for one circuit, created on first use."""
+        return self.circuits.setdefault(circuit_id, CircuitState())
 
     def item(self, item_id: str) -> ShedState:
         """The state for one load or thermostat, created on first use."""
@@ -222,6 +271,7 @@ class ControlState:
             "chargers": {k: v.to_dict() for k, v in self.chargers.items()},
             "cars": {k: v.to_dict() for k, v in self.cars.items()},
             "shed": {k: v.to_dict() for k, v in self.shed.items()},
+            "circuits": {k: v.to_dict() for k, v in self.circuits.items()},
             "nothing_left_window": _iso(self.nothing_left_window),
             "day_peaks": [[day, kwh] for day, kwh in self.day_peaks],
             "peak_hour_start": self.peak_hour_start,
@@ -252,6 +302,7 @@ class ControlState:
             chargers={k: ChargerState.from_dict(v) for k, v in data.get("chargers", {}).items()},
             cars={k: CarState.from_dict(v) for k, v in data.get("cars", {}).items()},
             shed={k: ShedState.from_dict(v) for k, v in data.get("shed", {}).items()},
+            circuits={k: CircuitState.from_dict(v) for k, v in data.get("circuits", {}).items()},
             nothing_left_window=_dt(data.get("nothing_left_window")),
             day_peaks=tuple((str(day), float(kwh)) for day, kwh in data.get("day_peaks", [])),
             peak_hour_start=data.get("peak_hour_start"),

@@ -9,7 +9,7 @@ from the bottom of that order and restores from the top.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 
 from .allocate import AT_RISK_GROUP, Block, Claim, share
@@ -32,12 +32,22 @@ from .car import (
     real_soc,
     window_open,
 )
-from .charger import charger_watts_per_amp, current_limit_a
+from .charger import current_limit_a, watts_per_amp
+from .circuit import (
+    Circuit,
+    circuit_command,
+    circuit_id_of,
+    circuits,
+    phases_for,
+    phases_seen,
+)
 from .const import (
     DEADLINE_CHECK,
     MAX_HOURLY_TOTALS,
     MAX_RESENDS,
     NOT_DRAWING_W,
+    PHASE_CHANGE_GAP,
+    PHASE_UP_HOLD,
     UNDER_DRAW_AFTER,
     UNDER_DRAW_TOLERANCE_A,
 )
@@ -188,6 +198,7 @@ def step(config: ControlConfig, state: ControlState, readings: Readings) -> Step
     ctx = _Context(config, now, projected, headroom, left, safe_mode, month.budget_kwh)
     cars: dict[str, CarView] = {}
 
+    _watch_restarts(config, st, readings, now)
     plans: list[_Plan] = []
     for order, charger in enumerate(config.chargers):
         reading = managed.get(charger.id)
@@ -195,7 +206,11 @@ def step(config: ControlConfig, state: ControlState, readings: Readings) -> Step
         if reading is None:
             _reset_raise(cs)
             continue
-        plan = _Plan(charger, reading, cs, order, charger_watts_per_amp(charger))
+        seen = phases_seen(reading)
+        on_three = st.circuit(circuit_id_of(charger)).phases == 3
+        if seen is not None and reading.status is ChargerStatus.CHARGING and on_three:
+            cs.phases_seen = seen  # On a circuit held to 1 phase it shows nothing of the car.
+        plan = _Plan(charger, reading, cs, order, _w_per_a(st, charger))
         if charger.car_id is not None:
             car = config.car(charger.car_id)
             view, group, notice = _update_car(
@@ -213,7 +228,8 @@ def step(config: ControlConfig, state: ControlState, readings: Readings) -> Step
         if car.id not in cars:
             cars[car.id] = _idle_car(car, st.car(car.id))
 
-    nothing_left = _decide(ctx, plans, items, allowed - house, local_now, commands)
+    nothing_left = _decide(ctx, st, plans, items, allowed - house, local_now, commands)
+    _safety_net(config, st, managed, now, commands)
     if nothing_left and st.nothing_left_window != start:  # Control order step 5.
         st.nothing_left_window = start
         commands.append(Notify(f"Nothing more can be reduced: {ctx.against_budget()}"))
@@ -232,7 +248,16 @@ def step(config: ControlConfig, state: ControlState, readings: Readings) -> Step
         headroom_w=allowed - power_w,
         house_w=house,
         safe_mode=safe_mode,
-        chargers={p.charger.id: ChargerView(p.view, p.target_a) for p in plans},
+        chargers={
+            p.charger.id: ChargerView(
+                p.view,
+                p.target_a,
+                phases_for(
+                    p.charger, st.circuit(circuit_id_of(p.charger)).phases, p.cs.phases_seen
+                ),
+            )
+            for p in plans
+        },
         cars=cars,
         loads={i.id: i.view for i in items if i.kind == "load"},
         thermostats={i.id: i.view for i in items if i.kind == "thermostat"},
@@ -473,6 +498,161 @@ def _idle_car(car: CarConfig, cst: CarState) -> CarView:
 # ---------------------------------------------------------------- chargers
 
 
+def _decide_phases(
+    ctx: _Context,
+    st: ControlState,
+    deciding: list[_Plan],
+    blocks: list[Block],
+    available_w: float,
+    ratings: dict[str, float],
+    early: list[Command],
+    late: list[Command],
+) -> None:
+    """C8 to C10: move switchable circuits between 1 and 3 phases.
+
+    A circuit drops to 1 phase when none of its chargers keeps its minimum on 3 phases but
+    one would on 1 phase, so a charger is paused only after the circuit went to 1 phase. It
+    returns to 3 phases once one of them has fitted on 3 phases for 5 minutes. A circuit
+    changes phase at most once every 10 minutes.
+    """
+    config, now = ctx.config, ctx.now
+    switchable = [c for c in circuits(config) if c.switchable]
+    if not switchable:
+        return
+    phases = {c.id: st.circuit(c.id).phases for c in circuits(config)}
+
+    def trial(test: dict[str, int]) -> dict[str, int]:
+        claims = [
+            replace(
+                p.claim,
+                w_per_a=watts_per_amp(
+                    phases_for(p.charger, test[circuit_id_of(p.charger)], p.cs.phases_seen),
+                    p.charger.voltage,
+                ),
+            )
+            for p in deciding
+            if p.claim is not None
+        ]
+        blocks_first = config.shed_after_pause
+        return share(claims, blocks, available_w, ratings, blocks_first=blocks_first)[0]
+
+    shares = trial(phases)
+    for circuit in switchable:
+        cst = st.circuit(circuit.id)
+        members = [p for p in deciding if circuit_id_of(p.charger) == circuit.id]
+        may_change = cst.phase_changed_at is None or now - cst.phase_changed_at >= (
+            PHASE_CHANGE_GAP
+        )
+        minimum = min((p.charger.min_current_a for p in members), default=0)
+        if cst.phases == 3:
+            cst.three_fits_since = None
+            if not members or any(shares[p.charger.id] >= p.charger.min_current_a for p in members):
+                continue
+            on_one = trial({**phases, circuit.id: 1})
+            if may_change and any(on_one[p.charger.id] >= p.charger.min_current_a for p in members):
+                reason = (
+                    f"{circuit.name} switched to 1 phase: {minimum} A on 3 phases does not fit, "
+                    f"{ctx.against_budget()}"
+                )
+                _switch(ctx, st, circuit, 1, members, early, reason)
+                phases[circuit.id] = 1
+        else:
+            on_three = trial({**phases, circuit.id: 3})
+            fits = not members or any(
+                on_three[p.charger.id] >= p.charger.min_current_a for p in members
+            )
+            cst.three_fits_since = _since(cst.three_fits_since, now, fits)
+            held = cst.three_fits_since is not None and now - cst.three_fits_since >= PHASE_UP_HOLD
+            if held and may_change:
+                reason = (
+                    f"{circuit.name} back to 3 phases: room for {minimum} A on 3 phases "
+                    f"for {int(PHASE_UP_HOLD.total_seconds() // 60)} min"
+                )
+                _switch(ctx, st, circuit, 3, members, late, reason)
+                phases[circuit.id] = 3
+
+
+def _switch(
+    ctx: _Context,
+    st: ControlState,
+    circuit: Circuit,
+    phases: int,
+    members: list[_Plan],
+    commands: list[Command],
+    reason: str,
+) -> None:
+    """Move one circuit to 1 or 3 phases and send its circuit limit (C8)."""
+    cst = st.circuit(circuit.id)
+    cst.phases, cst.phase_changed_at, cst.three_fits_since = phases, ctx.now, None
+    for charger in circuit.chargers:
+        st.charger(charger.id).phases_seen = None  # What was seen was on the other phases.
+    for plan in members:
+        plan.w_per_a = _w_per_a(st, plan.charger)
+    via = members[0].charger.id if members else circuit.chargers[0].id
+    command = circuit_command(ctx.config, circuit, cst, ctx.now, via, reason)
+    if command is not None:
+        commands.append(command)
+
+
+def _w_per_a(st: ControlState, charger: ChargerConfig) -> float:
+    """C11: watts per ampere on the phases the charger runs on now."""
+    circuit_phases = st.circuit(circuit_id_of(charger)).phases
+    phases = phases_for(charger, circuit_phases, st.charger(charger.id).phases_seen)
+    return watts_per_amp(phases, charger.voltage)
+
+
+def _watch_restarts(
+    config: ControlConfig, st: ControlState, readings: Readings, now: datetime
+) -> None:
+    """U9: a restart or a cable plugged in resets Easee's limits, so send them again."""
+    for charger in config.chargers:
+        cs = st.charger(charger.id)
+        reading = readings.chargers.get(charger.id)
+        online = reading is not None and _is_online(reading)
+        why = None
+        if cs.last_online is False and online:
+            why = f"{charger.name} is back"
+        elif (
+            reading is not None
+            and cs.last_status == ChargerStatus.DISCONNECTED.value
+            and reading.status is not ChargerStatus.DISCONNECTED
+        ):
+            why = f"cable plugged in at {charger.name}"
+            cs.phases_seen = None  # Another car, perhaps.
+        elif (
+            online
+            and reading is not None
+            and reading.reported_limit_a is None
+            and cs.last_sent_a is not None
+            and cs.last_sent_at is not None
+            and now - cs.last_sent_at >= config.readback_wait
+        ):
+            why = f"{charger.name} lost its limit, as after a restart"
+        if why is not None:
+            st.circuit(circuit_id_of(charger)).resend_reason = why
+            cs.last_sent_a, cs.resends = None, 0
+        cs.last_online = online if reading is not None else cs.last_online
+        if reading is not None:
+            cs.last_status = reading.status.value
+
+
+def _safety_net(
+    config: ControlConfig,
+    st: ControlState,
+    managed: dict[str, ChargerReading],
+    now: datetime,
+    commands: list[Command],
+) -> None:
+    """U6 to U10: set, renew and resend the circuit limit of every circuit."""
+    for circuit in circuits(config):
+        reachable = [c.id for c in circuit.chargers if c.id in managed]
+        if not reachable:
+            continue  # Nothing to send it through; it goes when a charger is back (U9).
+        command = circuit_command(config, circuit, st.circuit(circuit.id), now, reachable[0])
+        if command is not None:
+            commands.append(command)
+
+
 def _is_online(reading: ChargerReading) -> bool:
     return reading.online and reading.status is not ChargerStatus.UNAVAILABLE
 
@@ -493,6 +673,7 @@ def _since(started: datetime | None, now: datetime, condition: bool) -> datetime
 
 def _decide(
     ctx: _Context,
+    st: ControlState,
     plans: list[_Plan],
     items: list[Item],
     available_w: float,
@@ -577,6 +758,13 @@ def _decide(
     # K6: in safe mode loads and thermostats stay as they are.
     sheddable = [] if ctx.safe_mode else [i for i in items if i.controllable]
     blocks = [Block(i.id, i.shed_order, i.order, i.claim_w) for i in sheddable]
+    late: list[Command] = []  # Sent after the charger limits: a move up to 3 phases.
+    if not ctx.safe_mode:
+        _decide_phases(ctx, st, deciding, blocks, available_w, ratings, commands, late)
+    for plan in deciding:
+        assert plan.claim is not None
+        plan.claim = replace(plan.claim, w_per_a=plan.w_per_a)
+    claims = [p.claim for p in deciding if p.claim is not None]
     shares, kept = share(claims, blocks, available_w, ratings, blocks_first=config.shed_after_pause)
     keep_order = sorted(deciding, key=lambda p: (p.group, p.charger.priority, p.order))
 
@@ -672,6 +860,8 @@ def _decide(
         elif plan.view == "idle":
             at_max = plan.target_a >= min(plan.charger.max_current_a, plan.claim.max_a)  # type: ignore[union-attr]
             plan.view = "charging" if at_max else "limited"
+
+    commands.extend(late)
 
     # Nothing left: over budget, nothing running or on, and no reduction sent this step
     # (a pause or a shed just sent has not shown in the meter yet).

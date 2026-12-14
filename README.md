@@ -22,7 +22,7 @@ The work follows [the implementation plan](docs/Implementation.md):
 | −1 | Repository, empty integration, checks | Done |
 | 0 | Probes on a real charger and Home Assistant | Home Assistant probe run on the real home; two-car session and charger script still to do |
 | 1 | Control core and simulator: one charger under a fixed budget | Done |
-| 2 | Full control logic in simulation | Part 3 of 5 done: several chargers, shared circuits, cars and deadlines; loads and thermostats in one shed order; dynamic budget |
+| 2 | Full control logic in simulation | Part 4 of 5 done: several chargers, shared circuits, cars and deadlines; loads and thermostats in one shed order; dynamic budget; phase switching and the safety net |
 | 3 | Home Assistant layer | Not started |
 | 4 | Home Assistant in Docker | Not started |
 | 5 | Real home and release | Not started |

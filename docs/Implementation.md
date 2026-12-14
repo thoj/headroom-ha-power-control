@@ -66,8 +66,8 @@ This step adds every remaining device, mode and safeguard to the control logic, 
 - [x] Cars: real and assumed charge level, energy needed, deadline status and the at-risk rule (S1 to S12).
 - [x] Sheddable loads and thermostats in one shed order, with the full reduce and restore order (L1 to L9, T1 to T11).
 - [x] Dynamic budget: tariff steps, three highest hours on different days, month rollover (B4 to B10).
-- [ ] Phase modes, and phase switching through the circuit limit (C6 to C10).
-- [ ] Safety net: circuit limit with time to live and renewal, read-back and re-send (U4 to U10).
+- [x] Phase modes, and phase switching through the circuit limit (C6 to C10).
+- [x] Safety net: circuit limit with time to live and renewal, read-back and re-send (U4 to U10).
 - [ ] Limits-only mode with 0 A as the last resort (O1 to O11).
 - [ ] Safe mode, lost charger, overrides and the master switch (K6 to K8, C18).
 - [ ] Saving and loading the state object (N3).

@@ -1,0 +1,18 @@
+# With the safety net turned off, no circuit limit is ever sent to a charger that does
+# not switch phases. Covers U10.
+name: safety net off
+start: "2026-01-15T17:00:00"
+end: "19:00"
+hour_budget_kwh: 5
+house_base_w: 1500
+safety_net: false
+chargers:
+  - name: garage
+    car: {capacity_kwh: 100, charge: 20, target: 100}
+events:
+  - at: "17:30"
+    house_load_w: 3000
+    for_minutes: 30
+expect:
+  hours_over_budget: 0
+  max_circuit_updates: 0

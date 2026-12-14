@@ -87,10 +87,10 @@ Each Easee charger has its own settings, and the chargers share the available he
 - **C5 (must)** Pause and resume are sent with `easee.action_command`.
 - **C6 (must)** Each charger has its own phase mode: 1 phase, 3 phase or switchable. The same car is assumed to use the same charger every time, so a car that cannot charge on 3 phases gets a charger set to 1 phase.
 - **C7 (must)** The addon sets the phase mode once, at setup, with `easee.set_charger_phase_mode`. It does not change the phase mode afterwards.
-- **C8 (must)** A switchable charger is moved between 1 and 3 phases through the circuit dynamic limit. Setting phase 3 to 0 A stops 3 phase charging ([Easee docs](https://developer.easee.com/docs/load-balancing)). The charger runs on 3 phases while there is room for its minimum current on 3 phases, and drops to 1 phase before it is paused.
+- **C8 (must)** A switchable charger is moved between 1 and 3 phases through the circuit dynamic limit. Setting phase 3 to 0 A stops 3 phase charging ([Easee docs](https://developer.easee.com/docs/load-balancing)). The charger runs on 3 phases while there is room for its minimum current on 3 phases, and drops to 1 phase before it is paused. The circuit limit acts on every charger on the circuit, so a circuit switches as one: it drops to 1 phase only when none of its chargers keeps its minimum on 3 phases, and all chargers on a circuit must be switchable, or none.
 - **C9 (must)** A switchable charger returns to 3 phases only after headroom has covered its 3 phase minimum for 5 minutes.
 - **C10 (must)** A charger changes phase at most once every 10 minutes.
-- **C11 (must)** Power per ampere follows the phase mode in use and the voltage setting: 230 W for 1 phase, 398 W for 3 phase at 230 V, and 693 W for 3 phase at 400 V.
+- **C11 (must)** Power per ampere follows the phase mode in use and the voltage setting: 230 W for 1 phase, 398 W for 3 phase at 230 V, and 693 W for 3 phase at 400 V. Where the charger reports its current, power against current shows the phases really in use, so a car that charges on 1 phase only counts 230 W per ampere even at a 3 phase charger.
 - **C12 (must)** A charger is never set below its minimum current, which is 6 A unless the user raises it. When less is available, the charger is paused.
 - **C13 (must)** Headroom goes to the highest-priority charger that has a car needing energy, up to its maximum. What is left goes to the next one. Every charger that runs keeps its minimum first, so a lower-priority charger is paused only when even the higher-priority ones are down to their minimum, as the control order below sets out.
 - **C14 (must)** When load must come down, the lowest-priority charger is reduced first.
@@ -124,7 +124,7 @@ Only the circuit limit gives a safe result on expiry. Easee recommends pairing i
 - **U7 (must)** The offline limit is set once at setup to the safe current, default the charger's minimum. When the addon stops renewing, the circuit drops to this value by itself.
 - **U8 (must)** Renewing the time to live is the only update sent when no value has changed.
 - **U9 (must)** The addon sends its limits again after a charger restart and when a cable is plugged in, since both reset them.
-- **U10 (must)** The safety net can be turned off. Chargers then keep their last limit when contact is lost.
+- **U10 (must)** The safety net can be turned off. Chargers then keep their last limit when contact is lost. A switchable circuit still gets its phases from the circuit limit, sent with no time to live.
 - **U11 (should)** The addon shows how many updates it has sent to each charger in the last hour.
 
 ## Limits-only mode
@@ -333,6 +333,9 @@ Version 1 leaves these out to stay simple:
 - [ ] Which phase mode must a switchable charger have for the phase 3 at 0 A method to work: 3 phase or auto?
 - [ ] Does the car keep charging when the circuit limit moves a session between 1 and 3 phases?
 - [ ] When two chargers share one Easee circuit, the circuit limit switches phases for both. Is that acceptable, and do the per-charger limits still decide the split?
+  - **Partly answered (2026-12-14):** the user has seen one charger on 3 phases at 10 A and the other on 1 phase at 10 A on the same circuit, so chargers on one circuit can run on different phases (often a car that charges on 1 phase only). The addon reads the phases in use from power against current (C11). Phase 2 and 3 at 0 A in the circuit limit still act on the whole circuit, so for now a shared circuit switches as one (C8). The probe's phase switch test (0.0.4) records both chargers while the circuit switches; if Easee keeps one on 3 phases, C8 changes.
+- [ ] easee_hass drops a circuit limit with no time to live when its cached values already match. With the safety net off, a circuit limit sent again after a charger restart (U9) may therefore not reach the charger. Is that a problem in practice? Test on the real chargers.
+- [ ] Should the addon read back the circuit limit? easee_hass has a circuit limit sensor on the circuit's master charger, disabled by default.
   - **Partly answered (2026-12-14):** the two chargers on the real home, Høyre and Venstre, share one circuit rated 20 A. So both together draw at most 20 A per phase, a charger limit above 20 A is clamped to 20 A, and the circuit dynamic limit sets the safety net and the phases for both at once. Still open: whether the per-charger limits decide the split, which needs two cars charging at the same time.
 - [x] Which amsleser.no values arrive as Home Assistant entities on the installed firmware: hour import, month threshold, month maximum?
   - **Answer (2026-12-14, Pow-K+ firmware v2.3.6):** all three do. Active import (W) updates about every 10 s and Current hour used (kWh) about every 12.5 s, so M3's summing of power is only a fallback. Tariff threshold (kWh) is the month threshold for B6; it showed 15.00 kWh. Month max (kWh) is the **average of the three month peaks**, not the highest hour: peaks 15.64, 13.50 and 15.55 kWh average to the 14.90 it showed. Current month peak 1, 2 and 3 are entities too, so the addon's own B7 calculation can be checked against them.

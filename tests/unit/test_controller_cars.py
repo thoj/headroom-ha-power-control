@@ -42,6 +42,7 @@ def cfg(
 ) -> ControlConfig:
     if chargers is None:
         chargers = (ChargerConfig("g", "Garage", car_id="car"),)
+    kwargs.setdefault("safety_net", False)  # The safety net has tests of its own.
     return ControlConfig(BudgetConfig(budget), chargers, cars=cars, **kwargs)  # type: ignore[arg-type]
 
 

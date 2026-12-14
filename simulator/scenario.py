@@ -52,6 +52,17 @@ class ChargerSpec:
     apply_delay_s: float = 3.0
     car: CarSpec | None = None
     circuit: str | None = None
+    reports_current: bool = True
+    phase_switch_s: float = 30.0
+
+
+@dataclass(frozen=True)
+class RestartSpec:
+    """A charger reboots at ``at`` and is off line for ``down_s`` seconds (U9)."""
+
+    charger: str
+    at: datetime
+    down_s: float = 60.0
 
 
 @dataclass(frozen=True)
@@ -129,6 +140,11 @@ class Scenario:
     addon_saw_month: bool = True  # The addon's stored state already holds the history.
     restart_at: datetime | None = None
     restart_gap_s: float = 0.0
+    safety_net: bool = True
+    circuit_ttl_min: int = 15
+    offline_limit_a: int | None = None
+    addon_stops_at: datetime | None = None  # Home Assistant stops for good (U6, U7).
+    charger_restarts: tuple[RestartSpec, ...] = ()
     events: tuple[EventSpec, ...] = ()
     expect: dict[str, Any] = field(default_factory=dict)
 
@@ -239,6 +255,8 @@ def scenario_from_dict(data: dict[str, Any]) -> Scenario:
             apply_delay_s=float(c.get("apply_delay_s", 3.0)),
             car=_car(c["car"], start, tz) if c.get("car") else None,
             circuit=str(c["circuit"]) if "circuit" in c else None,
+            reports_current=bool(c.get("reports_current", True)),
+            phase_switch_s=float(c.get("phase_switch_s", 30)),
         )
         for i, c in enumerate(data.get("chargers", []))
     )
@@ -296,6 +314,18 @@ def scenario_from_dict(data: dict[str, Any]) -> Scenario:
         addon_saw_month=bool(data.get("addon_saw_month", True)),
         restart_at=resolve_time(data["restart_at"], start, tz) if "restart_at" in data else None,
         restart_gap_s=float(data.get("restart_gap_s", 0)),
+        safety_net=bool(data.get("safety_net", True)),
+        circuit_ttl_min=int(data.get("circuit_ttl_minutes", 15)),
+        offline_limit_a=int(data["offline_limit_a"]) if "offline_limit_a" in data else None,
+        addon_stops_at=(
+            resolve_time(data["addon_stops_at"], start, tz) if "addon_stops_at" in data else None
+        ),
+        charger_restarts=tuple(
+            RestartSpec(
+                str(r["charger"]), resolve_time(r["at"], start, tz), float(r.get("down_s", 60))
+            )
+            for r in data.get("charger_restarts", [])
+        ),
         events=tuple(events),
         expect=dict(data.get("expect", {})),
     )

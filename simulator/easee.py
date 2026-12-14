@@ -2,8 +2,9 @@
 
 It accepts the same actions as the Easee integration for Home Assistant, records every
 call, rounds limits down to whole amperes, and applies commands after a short delay.
-Chargers on one circuit share its rating: the runner sets ``circuit_cap_a`` every tick.
-The circuit limit with time to live, the offline limit and phase switching come later.
+Every charger is on a simulated circuit, which takes the circuit actions; the runner
+shares each circuit's limit between its chargers every tick. A change of phases stops
+charging for a short while, and a restart clears the limits.
 """
 
 from __future__ import annotations
@@ -19,10 +20,24 @@ from custom_components.headroom.easee import (
     DOMAIN,
     FORBIDDEN_SERVICES,
     SET_CHARGER_DYNAMIC_LIMIT,
+    SET_CHARGER_PHASE_MODE,
+    SET_CIRCUIT_DYNAMIC_LIMIT,
+    SET_CIRCUIT_OFFLINE_LIMIT,
     ServiceCall,
 )
 
 from .car import SimCar
+from .circuit import SimCircuit
+
+KNOWN_SERVICES = frozenset(
+    {
+        SET_CHARGER_DYNAMIC_LIMIT,
+        ACTION_COMMAND,
+        SET_CIRCUIT_DYNAMIC_LIMIT,
+        SET_CIRCUIT_OFFLINE_LIMIT,
+        SET_CHARGER_PHASE_MODE,
+    }
+)
 
 EASEE_MIN_CURRENT_A = 6
 
@@ -44,7 +59,16 @@ class SimEaseeCharger:
     paused: bool = False
     car: SimCar | None = None
     circuit_cap_a: int | None = None
+    circuit: SimCircuit | None = None
+    phase_mode: str | None = None  # As set with set_charger_phase_mode.
+    reports_current: bool = True
+    phase_switch: timedelta = timedelta(seconds=30)  # Charging stops this long on a change.
+    offline_until: datetime | None = None
     session_energy_kwh: float = 0.0
+    _phases_seen: int | None = None
+    _switching_until: datetime | None = None
+    _switching: bool = False
+    _offline_now: bool = False
     calls: list[tuple[datetime, ServiceCall]] = field(default_factory=list)
     _pending: list[tuple[datetime, ServiceCall]] = field(default_factory=list)
 
@@ -54,8 +78,13 @@ class SimEaseeCharger:
         """Receive an action call, as the Easee integration would."""
         if call.service in FORBIDDEN_SERVICES:
             raise ForbiddenActionError(f"{call.domain}.{call.service} must never be called")
-        if call.domain != DOMAIN or call.service not in (SET_CHARGER_DYNAMIC_LIMIT, ACTION_COMMAND):
+        if call.domain != DOMAIN or call.service not in KNOWN_SERVICES:
             raise ValueError(f"unknown action {call.domain}.{call.service}")
+        if call.service == SET_CHARGER_DYNAMIC_LIMIT and call.data.get("time_to_live"):
+            # U5: an expired charger limit is cleared, letting the charger draw more.
+            raise ValueError("the charger dynamic limit must be sent with no time to live")
+        if self.offline(now):
+            return  # Lost: the call does not reach the charger.
         self.calls.append((now, call))
         self._pending.append((now + self.apply_delay, call))
 
@@ -66,10 +95,46 @@ class SimEaseeCharger:
         for call in due:
             if call.service == SET_CHARGER_DYNAMIC_LIMIT:
                 self.dynamic_limit_a = math.floor(float(call.data["current"]))
+            elif call.service == SET_CHARGER_PHASE_MODE:
+                self.phase_mode = str(call.data["phase_mode"])
+            elif call.service in (SET_CIRCUIT_DYNAMIC_LIMIT, SET_CIRCUIT_OFFLINE_LIMIT):
+                assert self.circuit is not None
+                currents = (
+                    math.floor(float(call.data["current_p1"])),
+                    math.floor(float(call.data["current_p2"])),
+                    math.floor(float(call.data["current_p3"])),
+                )
+                if call.service == SET_CIRCUIT_OFFLINE_LIMIT:
+                    self.circuit.offline_a = currents
+                else:
+                    self.circuit.set_dynamic(currents, int(call.data["time_to_live"]), now)
             elif call.data["action_command"] == "pause":
                 self.paused = True
             elif call.data["action_command"] == "resume":
                 self.paused = False
+
+    # ------------------------------------------------------------ faults
+
+    def offline(self, now: datetime) -> bool:
+        return self.offline_until is not None and now < self.offline_until
+
+    def restart(self, now: datetime, down_for: timedelta) -> None:
+        """A reboot: off line for a while, charger limit cleared, circuit limit at 40 A."""
+        self.offline_until = now + down_for
+        self.dynamic_limit_a = None
+        self.paused = False
+        self._pending.clear()
+        if self.circuit is not None:
+            self.circuit.restart()
+
+    def update(self, now: datetime) -> None:
+        """Once a tick: a change of phases while charging stops it for a while."""
+        self._offline_now = self.offline(now)
+        phases = self.phases_in_use
+        if self._phases_seen is not None and phases != self._phases_seen and self.desired_a():
+            self._switching_until = now + self.phase_switch
+        self._phases_seen = phases
+        self._switching = self._switching_until is not None and now < self._switching_until
 
     # ------------------------------------------------------------ cable
 
@@ -87,13 +152,18 @@ class SimEaseeCharger:
 
     @property
     def phases_in_use(self) -> int:
+        phases = self.phases
+        if self.circuit is not None:
+            phases = min(phases, self.circuit.phases)
         if self.car is None:
-            return self.phases
-        return min(self.phases, self.car.phases)
+            return phases
+        return min(phases, self.car.phases)
 
     def desired_a(self) -> int:
         """The current the car would draw with no circuit in the way."""
         if self.car is None or self.car.full or self.paused:
+            return 0
+        if self._offline_now:
             return 0
         limit = self.hardware_max_a if self.dynamic_limit_a is None else self.dynamic_limit_a
         if limit < EASEE_MIN_CURRENT_A:
@@ -101,6 +171,8 @@ class SimEaseeCharger:
         return min(limit, self.hardware_max_a, self.car.max_current_a)
 
     def current_a(self) -> int:
+        if self._switching:
+            return 0
         desired = self.desired_a()
         if self.circuit_cap_a is None:
             return desired
@@ -123,9 +195,12 @@ class SimEaseeCharger:
         return ChargerStatus.CONNECTED
 
     def reading(self) -> ChargerReading:
+        if self._offline_now:
+            return ChargerReading(status=ChargerStatus.UNAVAILABLE, online=False)
         return ChargerReading(
             status=self.status(),
             power_w=self.power_w(),
             reported_limit_a=None if self.dynamic_limit_a is None else float(self.dynamic_limit_a),
             session_energy_kwh=self.session_energy_kwh if self.car is not None else None,
+            current_a=float(self.current_a()) if self.reports_current else None,
         )

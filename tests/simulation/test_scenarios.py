@@ -172,3 +172,35 @@ def test_B7_B8_spike_early_in_the_month_keeps_the_static_budget() -> None:
 def test_B6_reader_month_values_after_installing_mid_month() -> None:
     result = _run("reader_month_values")
     assert max(row.budget_kwh for row in result.recorder.rows) == pytest.approx(13.81)
+
+
+def test_C8_C9_C10_switchable_charger_moves_phases_instead_of_pausing() -> None:
+    result = _run("switchable_charger")
+    phases = [c.currents_a for _, c in result.recorder.circuit_sent if "phase" in c.reason]
+    assert phases == [(16, 0, 0), (16, 16, 16)]
+
+
+def test_U6_U7_addon_stops_circuit_falls_to_offline_limit() -> None:
+    _run("addon_stops")
+
+
+def test_U9_limits_sent_again_after_a_charger_reboot() -> None:
+    _run("charger_restart")
+
+
+def test_C6_C11_car_on_one_phase_gets_the_room_there_is() -> None:
+    result = _run("one_phase_car")
+    assert (
+        max(s.command.current_a for s in result.recorder.sent if hasattr(s.command, "current_a"))
+        >= 9
+    )
+
+
+def test_U10_safety_net_off_sends_no_circuit_limit() -> None:
+    result = _run("safety_net_off")
+    assert result.recorder.circuit_sent == []
+
+
+def test_U4_U8_nothing_changes_sends_only_renewals() -> None:
+    result = _run("nothing_changes")
+    assert all("renewed" in c.reason or "set" in c.reason for _, c in result.recorder.circuit_sent)

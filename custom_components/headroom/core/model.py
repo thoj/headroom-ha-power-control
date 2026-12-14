@@ -14,6 +14,7 @@ from itertools import pairwise
 
 from .const import (
     DEFAULT_ASSUMED_SOC_PCT,
+    DEFAULT_CIRCUIT_TTL,
     DEFAULT_EFFICIENCY,
     DEFAULT_LOAD_MAX_OFF,
     DEFAULT_LOAD_MIN_OFF,
@@ -44,7 +45,7 @@ class PhaseMode(StrEnum):
 
     ONE = "1 phase"
     THREE = "3 phase"
-    SWITCHABLE = "switchable"  # Phase switching (C8 to C10) arrives in step 2.
+    SWITCHABLE = "switchable"  # Moved between 1 and 3 phases by the circuit limit (C8).
 
 
 class ControlMode(StrEnum):
@@ -252,6 +253,9 @@ class ControlConfig:
     min_pause: timedelta = MIN_PAUSE
     meter_timeout: timedelta = METER_TIMEOUT
     readback_wait: timedelta = READBACK_WAIT
+    safety_net: bool = True  # U10: the circuit limit with a time to live; can be turned off.
+    circuit_ttl: timedelta = DEFAULT_CIRCUIT_TTL  # U6
+    offline_limit_a: int | None = None  # U7: None means the chargers' minimum current.
 
     def __post_init__(self) -> None:
         for kind, ids in (
@@ -276,6 +280,18 @@ class ControlConfig:
                 if charger.car_id in linked:
                     raise ValueError(f"car {charger.car_id} is linked to two chargers")
                 linked.add(charger.car_id)
+        for circuit in self.circuits:
+            modes = {c.phase_mode is PhaseMode.SWITCHABLE for c in self.chargers_on(circuit.id)}
+            if len(modes) > 1:  # C8: the circuit limit selects the phases of all of them.
+                raise ValueError(
+                    f"circuit {circuit.id}: all chargers on a circuit must be switchable, or none"
+                )
+        if self.circuit_ttl < timedelta(minutes=2) or self.circuit_ttl % timedelta(minutes=1):
+            raise ValueError("the circuit time to live must be whole minutes, at least 2")
+
+    def chargers_on(self, circuit_id: str) -> tuple[ChargerConfig, ...]:
+        """The chargers on one circuit, in the order added."""
+        return tuple(c for c in self.chargers if c.circuit_id == circuit_id)
 
     def charger(self, charger_id: str) -> ChargerConfig:
         """Look up one charger's settings."""
@@ -326,6 +342,7 @@ class ChargerReading:
     reported_limit_a: float | None = None
     online: bool = True
     session_energy_kwh: float | None = None  # S5; None when the charger reports none.
+    current_a: float | None = None  # The highest phase current, when the charger reports it.
 
 
 @dataclass(frozen=True)
@@ -444,8 +461,42 @@ class SetThermostat:
     reason: str
 
 
+@dataclass(frozen=True)
+class SetCircuitLimit:
+    """Set the circuit dynamic limit per phase, through one charger on the circuit (U6, C8).
+
+    ``ttl_minutes`` 0 means no expiry. Phases 2 and 3 at 0 A put the circuit on 1 phase.
+    """
+
+    circuit_id: str
+    charger_id: str
+    currents_a: tuple[int, int, int]
+    ttl_minutes: int
+    reason: str
+
+
+@dataclass(frozen=True)
+class SetCircuitOfflineLimit:
+    """Set once at setup: the circuit current when the limit expires or contact is lost (U7)."""
+
+    circuit_id: str
+    charger_id: str
+    currents_a: tuple[int, int, int]
+    reason: str
+
+
+@dataclass(frozen=True)
+class SetChargerPhaseMode:
+    """Set once at setup: the charger's phase mode (C7). Switchable chargers use auto."""
+
+    charger_id: str
+    phase_mode: PhaseMode
+    reason: str
+
+
 ChargerCommand = SetChargerLimit | PauseCharger | ResumeCharger
 SheddingCommand = TurnOffLoad | TurnOnLoad | SetThermostat
+SetupCommand = SetCircuitOfflineLimit | SetChargerPhaseMode
 Command = (
     SetChargerLimit
     | PauseCharger
@@ -453,7 +504,10 @@ Command = (
     | Notify
     | TurnOffLoad
     | TurnOnLoad
-    | (SetThermostat)
+    | SetThermostat
+    | SetCircuitLimit
+    | SetCircuitOfflineLimit
+    | SetChargerPhaseMode
 )
 
 
@@ -463,6 +517,7 @@ class ChargerView:
 
     state: str  # charging, limited, paused, waiting, done or idle
     allocated_a: int
+    phases: int = 3
 
 
 @dataclass(frozen=True)

@@ -20,6 +20,7 @@ from custom_components.headroom.core.model import (
     PauseCharger,
     ResumeCharger,
     SetChargerLimit,
+    SetCircuitLimit,
 )
 
 from .loads import SimSwitch, SimThermostat
@@ -27,6 +28,7 @@ from .loads import SimSwitch, SimThermostat
 # The controller needs a tick or two to see a new peak and the charger a few seconds to
 # act on it. Being over budget with a charger above minimum for longer than this is a fault.
 REACTION_ALLOWANCE = timedelta(seconds=30)
+PHASE_GAP = timedelta(minutes=10)  # C10
 # Short stretches over budget, one per jump in house load, may add up to this in an hour.
 MANY_SHORT_STRETCHES = timedelta(minutes=2)
 
@@ -51,6 +53,9 @@ class RuleChecker:
     _cold_since: dict[str, datetime] = field(default_factory=dict)
     _unavailable_at: dict[str, datetime] = field(default_factory=dict)
     _stopped_at: datetime | None = None
+    _circuit_last: dict[str, tuple[tuple[int, int, int], datetime, datetime | None]] = field(
+        default_factory=dict
+    )
 
     def check_commands(
         self,
@@ -65,6 +70,8 @@ class RuleChecker:
                 raise RuleViolationError(f"{now}: command without a reason: {command!r}")
             if isinstance(command, SetChargerLimit | PauseCharger | ResumeCharger):
                 by_charger.setdefault(command.charger_id, []).append(command)
+            if isinstance(command, SetCircuitLimit):
+                self._check_circuit(now, command)
 
         for charger_id, sent in by_charger.items():
             charger = self.config.charger(charger_id)
@@ -122,6 +129,37 @@ class RuleChecker:
                 self._over_with_room += self.tick
         else:
             self._over_streak = timedelta(0)
+
+    def _check_circuit(self, now: datetime, command: SetCircuitLimit) -> None:
+        """C10, U6, U8: phase changes, time to live, and repeats of the same value."""
+        currents = command.currents_a
+        if any(not 0 <= a <= 40 for a in currents):
+            raise RuleViolationError(f"{now}: circuit limit {currents} outside 0 to 40 A")
+        if self.config.safety_net and command.ttl_minutes <= 0:
+            raise RuleViolationError(f"{now}: safety net sent with no time to live")
+        phases = 1 if min(currents[1], currents[2]) < 6 else 3
+        last = self._circuit_last.get(command.circuit_id)
+        if last is not None:
+            last_currents, last_at, last_phase_change = last
+            last_phases = 1 if min(last_currents[1], last_currents[2]) < 6 else 3
+            if phases != last_phases:
+                if last_phase_change is not None and now - last_phase_change < PHASE_GAP:
+                    raise RuleViolationError(
+                        f"{now}: {command.circuit_id} changed phase again within {PHASE_GAP}"
+                    )
+                last_phase_change = now
+            elif (
+                currents == last_currents
+                and now - last_at < timedelta(minutes=command.ttl_minutes) / 2  # U8
+                and "sent again" not in command.reason
+            ):
+                raise RuleViolationError(
+                    f"{now}: {command.circuit_id} sent {currents} again after {now - last_at}, "
+                    "too soon for a renewal"
+                )
+        else:
+            last_phase_change = None
+        self._circuit_last[command.circuit_id] = (currents, now, last_phase_change)
 
     def check_shed(
         self,

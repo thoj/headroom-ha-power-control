@@ -4,6 +4,7 @@ Plain Python with no Home Assistant imports (R1), so it can be simulated and tes
 its own (N5). Home Assistant and the simulator both drive it through ``step``.
 """
 
+from .circuit import setup_commands
 from .controller import StepResult, step
 from .model import (
     BudgetConfig,
@@ -31,7 +32,11 @@ from .model import (
     Readings,
     ResumeCharger,
     SetChargerLimit,
+    SetChargerPhaseMode,
+    SetCircuitLimit,
+    SetCircuitOfflineLimit,
     SetThermostat,
+    SetupCommand,
     SheddingCommand,
     Status,
     ThermostatConfig,
@@ -39,7 +44,7 @@ from .model import (
     TurnOffLoad,
     TurnOnLoad,
 )
-from .state import CarState, ChargerState, ControlState, ShedState
+from .state import CarState, ChargerState, CircuitState, ControlState, ShedState
 
 __all__ = [
     "BudgetConfig",
@@ -54,6 +59,7 @@ __all__ = [
     "ChargerStatus",
     "ChargerView",
     "CircuitConfig",
+    "CircuitState",
     "Command",
     "ControlConfig",
     "ControlMode",
@@ -70,7 +76,11 @@ __all__ = [
     "Readings",
     "ResumeCharger",
     "SetChargerLimit",
+    "SetChargerPhaseMode",
+    "SetCircuitLimit",
+    "SetCircuitOfflineLimit",
     "SetThermostat",
+    "SetupCommand",
     "ShedState",
     "SheddingCommand",
     "Status",
@@ -79,5 +89,6 @@ __all__ = [
     "ThermostatReading",
     "TurnOffLoad",
     "TurnOnLoad",
+    "setup_commands",
     "step",
 ]

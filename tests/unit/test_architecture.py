@@ -14,6 +14,7 @@ STDLIB_ALLOWED = {
     "dataclasses",
     "datetime",
     "enum",
+    "functools",
     "math",
     "typing",
 }

@@ -1,0 +1,16 @@
+# The charger reboots at 18:00 and is gone for a minute. The reboot clears its dynamic
+# limit and sets the circuit limit to 40 A, so both are sent again as soon as it is back,
+# before the car can draw more than the budget allows. Covers U9.
+name: charger reboots
+start: "2026-01-15T17:00:00"
+end: "19:00"
+hour_budget_kwh: 5
+house_base_w: 2000
+charger_restarts:
+  - {charger: garage, at: "18:00", down_s: 60}
+chargers:
+  - name: garage
+    car: {capacity_kwh: 100, charge: 20, target: 100}
+expect:
+  hours_over_budget: 0
+  limits_resent_after_restart: true

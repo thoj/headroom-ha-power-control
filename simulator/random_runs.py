@@ -10,6 +10,7 @@ import argparse
 import random
 import sys
 import time
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from datetime import time as clock_time
 from pathlib import Path
@@ -26,6 +27,7 @@ from .scenario import (
     EventSpec,
     LoadSpec,
     MeterSpec,
+    RestartSpec,
     Scenario,
     ThermostatSpec,
 )
@@ -137,6 +139,29 @@ def generate(seed: int) -> Scenario:
         for i in range(rng.choice([0, 0, 1, 2]))
     )
 
+    # Part 4: switchable chargers (all of them, as a circuit switches as one), chargers that
+    # report their current, restarts, and the safety net with different times to live.
+    switchable = rng.random() < 0.25
+    chargers = [
+        replace(
+            c,
+            phase_mode=PhaseMode.SWITCHABLE if switchable else c.phase_mode,
+            reports_current=rng.random() < 0.6,
+            phase_switch_s=rng.uniform(10, 90),
+        )
+        for c in chargers
+    ]
+    restarts = tuple(
+        RestartSpec(
+            rng.choice(chargers).name,
+            start + timedelta(minutes=rng.randrange(15 * 60)),
+            rng.uniform(20, 180),
+        )
+        for _ in range(1 if rng.random() < 0.15 else 0)
+    )
+    safety_net = rng.random() < 0.85
+    ttl = rng.choice([5, 15, 30])
+
     dynamic = rng.random() < 0.35
     history = tuple(
         (date(day.year, day.month, d).isoformat(), round(rng.uniform(2, 14), 2))
@@ -172,6 +197,9 @@ def generate(seed: int) -> Scenario:
         if rng.random() < 0.2
         else None,
         restart_gap_s=rng.choice([0.0, 30.0, 120.0]),
+        safety_net=safety_net,
+        circuit_ttl_min=ttl,
+        charger_restarts=restarts,
         events=tuple(events),
     )
 

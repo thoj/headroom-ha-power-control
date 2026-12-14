@@ -24,10 +24,14 @@ from custom_components.headroom.core import (
     Readings,
     ResumeCharger,
     SetChargerLimit,
+    SetChargerPhaseMode,
+    SetCircuitLimit,
+    SetCircuitOfflineLimit,
     SetThermostat,
     ThermostatConfig,
     TurnOffLoad,
     TurnOnLoad,
+    setup_commands,
     step,
 )
 from custom_components.headroom.core.budget import energy_kwh, time_left, window_start
@@ -35,6 +39,7 @@ from custom_components.headroom.core.charger import current_limit_a
 from custom_components.headroom.easee import to_service_call
 
 from .car import SimCar
+from .circuit import SimCircuit
 from .clock import SimClock
 from .easee import ForbiddenActionError, SimEaseeCharger
 from .house import HouseLoad, LoadEvent
@@ -132,6 +137,9 @@ def build_config(scenario: Scenario) -> ControlConfig:
             for x in scenario.thermostats
         ),
         shed_after_pause=scenario.shed_after_pause,
+        safety_net=scenario.safety_net,
+        circuit_ttl=timedelta(minutes=scenario.circuit_ttl_min),
+        offline_limit_a=scenario.offline_limit_a,
     )
 
 
@@ -146,9 +154,31 @@ class _World:
     meter: SimMeter
     chargers: dict[str, SimEaseeCharger]
     cars: dict[str, SimCar]
-    circuits: dict[str, tuple[float, list[str]]]
+    circuits: dict[str, SimCircuit]
     switches: dict[str, SimSwitch] = field(default_factory=dict)
     rooms: dict[str, SimThermostat] = field(default_factory=dict)
+
+
+def _circuits(scenario: Scenario, chargers: dict[str, SimEaseeCharger]) -> dict[str, SimCircuit]:
+    """Every charger is on a circuit: a configured one, or one of its own."""
+    found = {
+        slug(c.name): SimCircuit(
+            slug(c.name),
+            c.rated_current_a,
+            [slug(ch.name) for ch in scenario.chargers if ch.circuit == c.name],
+        )
+        for c in scenario.circuits
+    }
+    for spec in scenario.chargers:
+        cid = slug(spec.name)
+        if spec.circuit is None:
+            found[f"charger:{cid}"] = SimCircuit(
+                f"charger:{cid}", float(spec.hardware_max_a), [cid]
+            )
+    for circuit in found.values():
+        for cid in circuit.chargers:
+            chargers[cid].circuit = circuit
+    return found
 
 
 def _build_world(scenario: Scenario) -> _World:
@@ -163,6 +193,8 @@ def _build_world(scenario: Scenario) -> _World:
             voltage=spec.voltage,
             hardware_max_a=spec.hardware_max_a,
             apply_delay=timedelta(seconds=spec.apply_delay_s),
+            reports_current=spec.reports_current,
+            phase_switch=timedelta(seconds=spec.phase_switch_s),
         )
         if spec.car is not None:
             car = spec.car
@@ -195,13 +227,7 @@ def _build_world(scenario: Scenario) -> _World:
         ),
         chargers=chargers,
         cars=cars,
-        circuits={
-            slug(c.name): (
-                c.rated_current_a,
-                [slug(ch.name) for ch in scenario.chargers if ch.circuit == c.name],
-            )
-            for c in scenario.circuits
-        },
+        circuits=_circuits(scenario, chargers),
         switches={
             slug(x.name): SimSwitch(
                 id=slug(x.name),
@@ -238,14 +264,17 @@ def _share_circuits(world: _World) -> None:
     How Easee splits a full circuit is not yet probed; this shares it in proportion to
     what each car would draw.
     """
-    for rating, members in world.circuits.values():
-        chargers = [world.chargers[cid] for cid in members]
+    for circuit in world.circuits.values():
+        chargers = [world.chargers[cid] for cid in circuit.chargers]
+        p1, p2, p3 = circuit.limits()
+        on_three = any(c.phases_in_use == 3 and c.desired_a() for c in chargers)
+        available = min(p1, p2, p3) if on_three else p1
         for charger in chargers:
             charger.circuit_cap_a = None
         wanted = sum(c.desired_a() for c in chargers)
-        if wanted > rating:
+        if wanted > available:
             for charger in chargers:
-                charger.circuit_cap_a = int(charger.desired_a() * rating / wanted)
+                charger.circuit_cap_a = int(charger.desired_a() * available / wanted)
 
 
 def _simulate(world: _World, recorder: Recorder) -> None:
@@ -272,6 +301,9 @@ def _simulate(world: _World, recorder: Recorder) -> None:
     window: datetime | None = None
     window_kwh = 0.0
     result = None
+    for setup in setup_commands(config):  # C7, U7: sent once, at setup.
+        charger = world.chargers[setup.charger_id]
+        charger.call_service(to_service_call(setup, setup.charger_id), scenario.start)
 
     for now in world.clock.ticks():
         local = world.clock.local(now)
@@ -279,15 +311,28 @@ def _simulate(world: _World, recorder: Recorder) -> None:
             charger = world.chargers[cid]
             if charger.car is None and car.plug_in_at is not None and car.plug_in_at <= now:
                 charger.plug_in(car)
+        for spec in scenario.charger_restarts:
+            if spec.at <= now < spec.at + tick:
+                world.chargers[slug(spec.charger)].restart(now, timedelta(seconds=spec.down_s))
         for charger in world.chargers.values():
             charger.apply_due(now)
+        addon_gone = scenario.addon_stops_at is not None and now >= scenario.addon_stops_at
+        for circuit in world.circuits.values():
+            circuit.update(now)
+            if circuit.expired_at == now and not addon_gone:
+                raise RuleViolationError(  # U6: renewed before it runs out.
+                    f"{now}: circuit limit of {circuit.id} ran out while the addon was running"
+                )
+        for charger in world.chargers.values():
+            charger.update(now)
         _share_circuits(world)
 
         this_window = window_start(local, config.budget.window)
         if this_window != window:
             if window is not None:
                 recorder.window_totals[window] = window_kwh
-                checker.window_ended(window, window_kwh)
+                if not addon_gone:  # Nothing is in control once the addon has stopped.
+                    checker.window_ended(window, window_kwh)
                 month.add_window(window, window_kwh)
                 key = window.astimezone(scenario.tz).strftime("%Y-%m")
                 recorder.month_averages[key] = month.average(window)
@@ -324,7 +369,7 @@ def _simulate(world: _World, recorder: Recorder) -> None:
             restart is not None
             and restart <= now < restart + timedelta(seconds=scenario.restart_gap_s)
             and result is not None
-        )
+        ) or (addon_gone and result is not None)
         if not stopped:
             result = step(
                 config,
@@ -347,6 +392,13 @@ def _simulate(world: _World, recorder: Recorder) -> None:
         for command in commands:
             if isinstance(command, Notify):
                 recorder.notifications.append((local, command.reason))
+                continue
+            if isinstance(command, SetCircuitLimit | SetCircuitOfflineLimit | SetChargerPhaseMode):
+                world.chargers[command.charger_id].call_service(
+                    to_service_call(command, command.charger_id), now
+                )
+                if isinstance(command, SetCircuitLimit):
+                    recorder.circuit_sent.append((local, command))
                 continue
             if not isinstance(command, SetChargerLimit | PauseCharger | ResumeCharger):
                 _apply_shedding(world, command, now)
@@ -372,7 +424,8 @@ def _simulate(world: _World, recorder: Recorder) -> None:
             recorder.updates_per_charger[cid] = recorder.updates_per_charger.get(cid, 0) + 1
 
         left = time_left(local, config.budget.window)
-        checker.check_shed(now, world.switches, world.rooms, stopped=stopped)
+        if not addon_gone:
+            checker.check_shed(now, world.switches, world.rooms, stopped=stopped)
         sheddable_on = any(
             result.status.loads.get(lid) is not None
             and result.status.loads[lid].state == "normal"
@@ -406,6 +459,7 @@ def _simulate(world: _World, recorder: Recorder) -> None:
                         current_a=c.current_a(),
                         power_w=charger_w[cid],
                         soc_pct=c.car.soc_pct if c.car else None,
+                        phases=c.phases_in_use,
                         deadline=(
                             result.status.cars[f"{cid}_car"].deadline.value
                             if f"{cid}_car" in result.status.cars
@@ -456,7 +510,8 @@ def _simulate(world: _World, recorder: Recorder) -> None:
     if window is not None:
         recorder.window_totals[window] = window_kwh
         if world.scenario.end >= window + config.budget.window:
-            checker.window_ended(window, window_kwh)
+            if scenario.addon_stops_at is None:
+                checker.window_ended(window, window_kwh)
             month.add_window(window, window_kwh)
             key = window.astimezone(scenario.tz).strftime("%Y-%m")
             recorder.month_averages[key] = month.average(window)
@@ -546,6 +601,11 @@ def check_expectations(world: _World, recorder: Recorder, figures: Figures) -> l
         "budget_at",
         "budget_reached",
         "highest_hour_at_least",
+        "min_phase_changes",
+        "max_phase_changes",
+        "offline_limit_reached",
+        "limits_resent_after_restart",
+        "max_circuit_updates",
     }
     for key in set(expect) - known:
         failures.append(f"unknown expectation {key!r}")
@@ -576,6 +636,21 @@ def check_expectations(world: _World, recorder: Recorder, figures: Figures) -> l
         failures += _check_reduction(world, recorder, float(expect["reduction_within_s"]))
     if expect.get("restored_after_peak"):
         failures += _check_restored(world, recorder)
+    changes = _phase_changes(recorder)
+    if len(changes) < int(expect.get("min_phase_changes", 0)):
+        failures.append(
+            f"{len(changes)} phase changes, expected at least {expect['min_phase_changes']}"
+        )
+    if "max_phase_changes" in expect and len(changes) > int(expect["max_phase_changes"]):
+        failures.append(f"{len(changes)} phase changes: {changes}")
+    if "max_circuit_updates" in expect and len(recorder.circuit_sent) > int(
+        expect["max_circuit_updates"]
+    ):
+        failures.append(f"{len(recorder.circuit_sent)} circuit limit updates sent")
+    if expect.get("offline_limit_reached"):
+        failures += _check_offline(world)
+    if expect.get("limits_resent_after_restart"):
+        failures += _check_resent(world, recorder)
     if "max_pauses" in expect:
         pauses = [s for s in recorder.sent if isinstance(s.command, PauseCharger)]
         if len(pauses) > int(expect["max_pauses"]):
@@ -746,7 +821,7 @@ def _cap_a(world: _World, cid: str) -> int:
     if spec.car is not None:
         cap = min(cap, spec.car.max_current_a)
     if spec.circuit is not None:
-        cap = min(cap, int(world.circuits[slug(spec.circuit)][0]))
+        cap = min(cap, int(world.circuits[slug(spec.circuit)].rating_a))
     return cap
 
 
@@ -782,10 +857,63 @@ def _check_equal_split(world: _World, recorder: Recorder) -> list[str]:
     return _streak_failures(rows, f"{a} and {b} were split unevenly")
 
 
+def _phase_changes(recorder: Recorder) -> list[tuple[datetime, str, int]]:
+    """Every move of a circuit between 1 and 3 phases, from the circuit limits sent."""
+    changes = []
+    last: dict[str, int] = {}
+    for at, command in recorder.circuit_sent:
+        phases = 1 if min(command.currents_a[1:]) < 6 else 3
+        if last.get(command.circuit_id, 3) != phases:
+            changes.append((at, command.circuit_id, phases))
+        last[command.circuit_id] = phases
+    return changes
+
+
+def _check_offline(world: _World) -> list[str]:
+    """U6, U7: once the addon has stopped, every circuit ends on its offline limit."""
+    failures = []
+    for circuit in world.circuits.values():
+        if not circuit.on_offline or circuit.offline_a is None:
+            failures.append(f"circuit {circuit.id} is not on its offline limit at the end")
+            continue
+        for cid in circuit.chargers:
+            if world.chargers[cid].current_a() > max(circuit.offline_a):
+                failures.append(f"{cid} draws more than the offline limit at the end")
+    return failures
+
+
+def _check_resent(world: _World, recorder: Recorder) -> list[str]:
+    """U9: after a charger restart, its circuit limit and charger limit go again soon."""
+    failures = []
+    allowance = timedelta(seconds=90)
+    for spec in world.scenario.charger_restarts:
+        cid = slug(spec.charger)
+        back = spec.at + timedelta(seconds=spec.down_s)
+        circuit = world.chargers[cid].circuit
+        assert circuit is not None
+        if not any(
+            back <= at <= back + allowance
+            and c.circuit_id.removeprefix("charger:") in (circuit.id.removeprefix("charger:"), cid)
+            for at, c in recorder.circuit_sent
+        ):
+            failures.append(f"circuit limit not sent again within {allowance} of {cid} returning")
+        if not any(
+            back <= s.time <= back + allowance
+            and isinstance(s.command, SetChargerLimit | PauseCharger)
+            and s.command.charger_id == cid
+            for s in recorder.sent
+        ):
+            failures.append(f"charger limit not sent again within {allowance} of {cid} returning")
+    return failures
+
+
 def _check_circuits(world: _World, recorder: Recorder) -> list[str]:
     """The limits handed to chargers on one circuit add up to no more than its rating."""
     failures = []
-    for name, (rating, members) in world.circuits.items():
+    for name, circuit in world.circuits.items():
+        if name.startswith("charger:"):
+            continue  # A charger alone on its circuit is held by its own maximum.
+        rating, members = circuit.rating_a, circuit.chargers
         rows = []
         for r in recorder.rows:
             total = sum(

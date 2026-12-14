@@ -1,0 +1,14 @@
+# Home Assistant stops at 18:00 for good. The safety net is no longer renewed, so within
+# its 15-minute time to live the circuit falls back to its 6 A offline limit, set at
+# setup. Covers U6 and U7.
+name: addon stops
+start: "2026-01-15T17:00:00"
+end: "18:30"
+hour_budget_kwh: 10
+house_base_w: 1000
+addon_stops_at: "18:00"
+chargers:
+  - name: garage
+    car: {capacity_kwh: 100, charge: 20, target: 100}
+expect:
+  offline_limit_reached: true
