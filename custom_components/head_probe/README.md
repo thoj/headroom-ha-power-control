@@ -165,8 +165,10 @@ The split test needs someone present, with both cars charging:
    then holds three steps of about 3 minutes each: Høyre 6 A and Venstre at its starting limit,
    then Høyre at its starting limit and Venstre 6 A, then both 10 A (lower if a starting limit
    is lower). It records each charger's average current, power and reported limit per step.
-3. It stops at once if either car stops charging, if the button is pressed again, or if the
-   probe is unloaded. It then puts both starting limits back. A notification shows the result.
+3. It stops if either car has not charged for 60 s, if the button is pressed again, or if
+   the probe is unloaded. A shorter stop, such as Høyre's car stopping for about 6 s and
+   starting again by itself, does not stop it: the step goes on, and the stop is listed under
+   the step's `stops`. It then puts both starting limits back. A notification shows the result.
    Check both limits in the Easee app afterwards. If Home Assistant dies during the test, the
    probe says so at the next start and shows the starting limits; it does not send them by
    itself.

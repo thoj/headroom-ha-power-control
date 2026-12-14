@@ -67,6 +67,9 @@ SPLIT_BOTH_A: Final = 10.0
 SPLIT_HOLD_S: Final = 180.0
 SPLIT_POLL_S: Final = 5.0
 SPLIT_UNUSABLE_ABORT_S: Final = 60.0
+# A car may stop for a few seconds and start again by itself (Høyre's did, probe 0.0.6):
+# the split test aborts only when one has not charged for this long.
+SPLIT_STOP_ABORT_S: Final = 60.0
 
 # Pause/resume test (manual only).
 PAUSE_WATCH_S: Final = 90.0

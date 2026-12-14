@@ -5,7 +5,8 @@ two chargers charged at once, each charger's current against its reported limit 
 they did, and the summed current against the circuit rating.
 
 The split test runs only when its button is pressed. It holds three pairs of dynamic
-limits for a few minutes each and always puts both starting limits back.
+limits for a few minutes each and always puts both starting limits back. A car that stops
+for less than a minute and starts again does not end it.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from .const import (
     SPLIT_HOLD_S,
     SPLIT_MIN_A,
     SPLIT_POLL_S,
+    SPLIT_STOP_ABORT_S,
     SPLIT_UNUSABLE_ABORT_S,
 )
 from .timeline import MARKER, UNUSABLE, Sample, Timeline
@@ -328,11 +330,12 @@ class SplitTest:
 
     @callback
     def on_status(self, charger: Charger, new: State | None) -> None:
-        """Abort at once when a car in the test stops charging."""
+        """A car that stops is not an abort at once: cars stop for a few seconds and start
+        again by themselves. The hold loop aborts after SPLIT_STOP_ABORT_S without charging."""
         if not self.running or self.pair is None or charger not in self.pair:
             return
         if new is not None and new.state not in UNUSABLE and not is_charging(new.state):
-            self.abort(f"{charger.label} stopped charging (status {new.state})")
+            _LOGGER.info("Circuit split test: %s stopped (status %s)", charger.label, new.state)
 
     async def async_stop(self, reason: str) -> None:
         """Abort and wait until both limits are restored (unload, Home Assistant stop)."""
@@ -419,7 +422,17 @@ class SplitTest:
             return False
         return True
 
-    def _still_charging(self, pair: tuple[Charger, Charger], unusable: Counter[str]) -> str | None:
+    def _still_charging(
+        self,
+        pair: tuple[Charger, Charger],
+        unusable: Counter[str],
+        stopped: Counter[str] | None = None,
+        stops: list[dict[str, Any]] | None = None,
+        at_s: float = 0.0,
+    ) -> str | None:
+        """An abort reason, or None. A stop shorter than SPLIT_STOP_ABORT_S is recorded in
+        stops and the step goes on."""
+        stopped = Counter() if stopped is None else stopped
         for c in pair:
             state = c.state(self.probe.hass, "status")
             value = state.state if state else STATE_UNAVAILABLE
@@ -427,10 +440,25 @@ class SplitTest:
                 unusable[c.label] += 1
                 if unusable[c.label] * SPLIT_POLL_S >= SPLIT_UNUSABLE_ABORT_S:
                     return f"{c.label} status {value} for {unusable[c.label] * SPLIT_POLL_S:.0f} s"
-            else:
-                unusable[c.label] = 0
-                if not is_charging(value):
-                    return f"{c.label} stopped charging (status {value})"
+                continue
+            unusable[c.label] = 0
+            if is_charging(value):
+                if stopped[c.label] and stops is not None:
+                    stops.append(
+                        {
+                            "charger": c.label,
+                            "at_s": round(at_s - stopped[c.label] * SPLIT_POLL_S),
+                            "lasted_s": round(stopped[c.label] * SPLIT_POLL_S),
+                        }
+                    )
+                stopped[c.label] = 0
+                continue
+            stopped[c.label] += 1
+            if stopped[c.label] * SPLIT_POLL_S >= SPLIT_STOP_ABORT_S:
+                return (
+                    f"{c.label} stopped charging for {stopped[c.label] * SPLIT_POLL_S:.0f} s "
+                    f"(status {value})"
+                )
         return None
 
     async def _hold(self, step: dict[str, Any], pair: tuple[Charger, Charger]) -> None:
@@ -438,11 +466,15 @@ class SplitTest:
         polls = {c.label: {"current": [], "power": [], "limit": [], "output": []} for c in pair}
         sums: list[float] = []
         unusable: Counter[str] = Counter()
+        stopped: Counter[str] = Counter()
+        stops: list[dict[str, Any]] = []
+        step["stops"] = stops  # Short stops by a car; the step goes on.
         done = 0
         for _ in range(max(1, round(SPLIT_HOLD_S / SPLIT_POLL_S))):
             if await self._wait(SPLIT_POLL_S):
                 break
-            if reason := self._still_charging(pair, unusable):
+            at_s = (done + 1) * SPLIT_POLL_S
+            if reason := self._still_charging(pair, unusable, stopped, stops, at_s):
                 self.abort(reason)
                 break
             done += 1
