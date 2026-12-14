@@ -111,4 +111,4 @@ def test_S9_no_time_left_will_miss() -> None:
 def test_S11_finish_time() -> None:
     assert finish_at(10, 5000, T0) == T0 + timedelta(hours=2)
     assert finish_at(10, 0, T0) is None
-    assert finish_at(0, 0, T0) == T0
+    assert finish_at(0, 0, T0) is None  # Nothing left: no finish time to show.

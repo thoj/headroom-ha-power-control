@@ -503,11 +503,17 @@ def _update_car(
         _rebase(cst, real, session)
     base = cst.assumed_base_pct if cst.assumed_base_pct is not None else car.assumed_soc_pct
     soc = real if real is not None else assumed_soc(base, cst.delivered_kwh, car)
-    needed = energy_needed_kwh(soc, car)
+    # S7: the car decides when it is full. When the charger reports it done, nothing more is
+    # needed this session, whatever the assumed charge says; the charge itself is not changed.
+    done = charger_reading.status is ChargerStatus.DONE
+    needed = 0.0 if done else energy_needed_kwh(soc, car)
 
     ready_by = next_at_or_after(car.ready_by, local_now)
     previous = DeadlineStatus(cst.deadline)
-    if cst.deadline_checked_at is None or now - cst.deadline_checked_at >= DEADLINE_CHECK:
+    if done:
+        cst.deadline = DeadlineStatus.ON_TRACK.value
+        cst.deadline_checked_at = None  # Worked out at once if the car starts again.
+    elif cst.deadline_checked_at is None or now - cst.deadline_checked_at >= DEADLINE_CHECK:
         rating = _circuit_cap_a(ctx.config, plan.charger)
         status = deadline_status(
             needed,
@@ -529,8 +535,9 @@ def _update_car(
             f"{needed:.1f} kWh more, which {plan.charger.name} cannot deliver in time"
         )
 
-    # S7: an assumed charge never ends a session; only a real one at target lowers the car.
-    if real is not None and needed <= 0:
+    # S7: an assumed charge never ends a session; a real one at target, or the car itself
+    # stopping (the charger reports done), lowers the car.
+    if done or (real is not None and needed <= 0):
         group = _GROUP_SATISFIED
     elif deadline in (DeadlineStatus.AT_RISK, DeadlineStatus.WILL_MISS):
         group = _GROUP_AT_RISK

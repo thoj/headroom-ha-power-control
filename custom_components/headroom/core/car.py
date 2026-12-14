@@ -90,9 +90,7 @@ def deadline_status(
 
 
 def finish_at(needed_kwh: float, power_w: float, now: datetime) -> datetime | None:
-    """S11: estimated finish at the present charging power, or None when not charging."""
-    if needed_kwh <= 0:
-        return now
-    if power_w <= 0:
+    """S11: estimated finish at the present charging power; None when not charging or done."""
+    if needed_kwh <= 0 or power_w <= 0:
         return None
     return now + timedelta(hours=needed_kwh / (power_w / 1000.0))

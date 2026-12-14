@@ -346,3 +346,20 @@ def test_S5_a_session_energy_reading_that_lags_does_not_hold_the_charge_back() -
     reading = {"g": replace(charging(16, power_w=6000), session_energy_kwh=0.0)}
     _, _, result = run(cfg(), reading, minutes=60)
     assert result.status.cars["car"].soc_pct == pytest.approx(49, abs=0.1)
+
+
+def test_S7_S9_a_car_the_charger_reports_done_is_not_at_risk() -> None:
+    """Seen on the real home, 2026-12-15: Easee said completed, the card said At risk."""
+    late = T0.replace(hour=2)  # 40 % assumed: 26.7 kWh in 5 hours is more than 6 A gives.
+    done = ChargerReading(status=ChargerStatus.DONE, power_w=0.0, reported_limit_a=16.0)
+    state, _, result = run(cfg(), {"g": charging(16)}, start=late)
+    assert result.status.cars["car"].deadline is DeadlineStatus.AT_RISK
+    _, _, result = run(cfg(), {"g": done}, start=late + TEN_S, state=state)
+    car = result.status.cars["car"]
+    assert car.deadline is DeadlineStatus.ON_TRACK  # S7: the car decided it is full.
+    assert car.energy_needed_kwh == 0
+    assert car.finish_at is None
+    assert car.soc_pct == pytest.approx(40, abs=1)  # The charge is not made up.
+    # When the car starts again, its deadline is worked out at once.
+    _, _, result = run(cfg(), {"g": charging(16)}, start=late + 2 * TEN_S, state=state)
+    assert result.status.cars["car"].deadline is DeadlineStatus.AT_RISK
