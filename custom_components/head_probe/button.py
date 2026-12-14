@@ -1,6 +1,6 @@
 """Buttons: test every way of naming the charger, restore its limit, log the report, and
-run the circuit split test and the pause/resume test. Only presses (and the number) send
-anything to a charger."""
+run the circuit split test, the pause/resume test and the phase switch test. Only presses
+(and the number) send anything to a charger or circuit."""
 
 from __future__ import annotations
 
@@ -33,6 +33,7 @@ async def async_setup_entry(
             RestoreLimitButton(probe),
             SplitTestButton(probe),
             PauseTestButton(probe),
+            PhaseSwitchTestButton(probe),
         ]
     async_add_entities(buttons)
 
@@ -91,6 +92,23 @@ class PauseTestButton(ProbeEntity, ButtonEntity):
     async def async_press(self) -> None:
         """Start or abort. The test runs in the background."""
         await self.probe.pause.async_press()
+
+
+class PhaseSwitchTestButton(ProbeEntity, ButtonEntity):
+    """Set the circuit dynamic limit to one phase for 3 minutes, then back to three phases,
+    and record both chargers on the circuit.
+
+    Refused unless a charger on the circuit has a car connected and no other test runs.
+    Pressing it again restores three phases at once.
+    """
+
+    def __init__(self, probe: Probe) -> None:
+        """Create."""
+        super().__init__(probe, "phase_switch_test", "Run phase switch test")
+
+    async def async_press(self) -> None:
+        """Start or abort. The test runs in the background."""
+        await self.probe.phase.async_press()
 
 
 class ReportButton(ProbeEntity, ButtonEntity):

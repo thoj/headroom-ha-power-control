@@ -66,6 +66,7 @@ from .easee import (
     EASEE_DOMAIN,
     FORBIDDEN_SERVICES,
     SERVICE_ACTION_COMMAND,
+    SERVICE_CIRCUIT_DYNAMIC_LIMIT,
     SERVICE_DYNAMIC_LIMIT,
     TARGET_STYLES,
     ForbiddenEaseeCallError,
@@ -76,6 +77,7 @@ from .easee import (
 )
 from .freshness import Freshness
 from .pause import PauseTest
+from .phase import PhaseSwitchTest
 from .session import ChargerSessions
 from .timeline import UNUSABLE, Timeline
 
@@ -109,6 +111,8 @@ QUESTIONS: dict[str, str] = {
     "integral of charger power?",
     "soc": "How often do the car state of charge sensors update, and should the 6 hour "
     "freshness rule use last_changed or last_reported?",
+    "phase_switch": "When the circuit dynamic limit drops to one phase and comes back, how "
+    "fast does each charger switch phases, does charging stop, and does it resume?",
 }
 # Answer sensor names for the keys that are not Q1 to Q8.
 TITLES: dict[str, str] = {
@@ -118,6 +122,7 @@ TITLES: dict[str, str] = {
     "freshness": "Power freshness",
     "session": "Session energy",
     "soc": "Car SoC",
+    "phase_switch": "Phase switch test",
 }
 
 MAIN = "main"  # key of the charger picked in setup; subentry chargers use the subentry id
@@ -317,6 +322,9 @@ class Probe:
         self.soc_entities: list[str] = list(entry.options.get(CONF_SOC) or [])
         self.action_command_fields: list[str] = []
         self.action_command_options: list[str] | None = None
+        # Phase switch test: circuit dynamic limit to one phase and back (manual only).
+        self.phase = PhaseSwitchTest(self)
+        self.circuit_limit_fields: list[str] = []
         self.timeline.providers["freshness"] = lambda: {
             e: f.to_store() for e, f in self.freshness.items()
         }
@@ -339,6 +347,7 @@ class Probe:
         await self.timeline.async_load()
         self.split.warn_if_interrupted()
         self.pause.restore()
+        self.phase.restore()
         samples = list(self.timeline.samples)
         self.analysis.replay(samples)
         self.sessions.replay(samples)
@@ -367,7 +376,9 @@ class Probe:
         self.step("start")
 
     async def async_stop(self) -> None:
-        """Abort a split test (restoring both limits), stop listening, write the stores (Q6)."""
+        """Abort the manual tests (each restores what it changed), stop listening, write the
+        stores (Q6)."""
+        await self.phase.async_stop("unload")
         await self.pause.async_stop("unload")
         await self.split.async_stop("unload")
         for unsub in self._unsubs:
@@ -388,6 +399,7 @@ class Probe:
 
     async def _on_ha_stop(self, _event: Event) -> None:
         """Home Assistant does not unload entries when it stops: restore and save here."""
+        await self.phase.async_stop("Home Assistant stopping")
         await self.pause.async_stop("Home Assistant stopping")
         await self.split.async_stop("Home Assistant stopping")
         self.timeline.marker("stop")
@@ -595,6 +607,9 @@ class Probe:
         self.limit_fields = sorted(fields)
         command_fields = easee.get(SERVICE_ACTION_COMMAND, {}).get("fields", {})
         self.action_command_fields = sorted(command_fields)
+        self.circuit_limit_fields = sorted(
+            easee.get(SERVICE_CIRCUIT_DYNAMIC_LIMIT, {}).get("fields", {})
+        )
         select = (
             command_fields.get(SERVICE_ACTION_COMMAND, {}).get("selector", {}).get("select") or {}
         )
@@ -604,11 +619,12 @@ class Probe:
             ]
         _LOGGER.info(
             "Q1 easee services %s, set_charger_dynamic_limit fields %s, action_command fields "
-            "%s, options %s",
+            "%s, options %s, set_circuit_dynamic_limit fields %s",
             self.easee_services,
             self.limit_fields,
             self.action_command_fields,
             self.action_command_options,
+            self.circuit_limit_fields,
         )
         if self.charger_device_id:
             self._add_charger(MAIN, self.charger_device_id, None)
@@ -747,6 +763,8 @@ class Probe:
         self.split.abort(f"charger {charger.label} was removed")
         if self.pause.charger is charger:
             self.pause.abort(f"charger {charger.label} was removed")
+        if charger in self.phase.chargers:
+            self.phase.abort(f"charger {charger.label} was removed")
         _LOGGER.info("Q2 stopped watching charger %s", charger.label)
 
     def split_pair(self) -> list[Charger]:
@@ -978,6 +996,7 @@ class Probe:
             "freshness": self._freshness(),
             "session": self._session(),
             "soc": self._soc(),
+            "phase_switch": (self.phase.answer(), self.phase.details()),
         }
         result = {
             key: {"question": QUESTIONS[key], "answer": answer[:255], "details": details}
@@ -995,6 +1014,7 @@ class Probe:
             "set_charger_dynamic_limit_fields": self.limit_fields,
             "action_command_fields": self.action_command_fields,
             "action_command_options": self.action_command_options,
+            "set_circuit_dynamic_limit_fields": self.circuit_limit_fields,
             "time_to_live_sent": self.ttl or None,
             "calls": list(self.calls),
         }

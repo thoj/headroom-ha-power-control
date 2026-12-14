@@ -27,7 +27,7 @@ mypy_path = "."
 files = ["custom_components/headroom/core", "custom_components/headroom/easee.py", "simulator", "tools/traceability.py"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests/unit", "tests/simulation"]
+testpaths = ["tests/unit", "tests/simulation", "tests/head_probe"]
 pythonpath = ["."]
 addopts = "-ra"
 

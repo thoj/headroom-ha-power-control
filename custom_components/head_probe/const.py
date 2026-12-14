@@ -74,6 +74,19 @@ RESUME_WATCH_S: Final = 120.0
 POWER_ZERO_KW: Final = 0.1  # power at or below this counts as stopped
 POWER_BACK_KW: Final = 0.5  # power above this after resume counts as charging again
 
+# Phase switch test (manual only): circuit dynamic limit to one phase, then back.
+PHASE_BASELINE_S: Final = 30.0
+PHASE_SWITCH_WATCH_S: Final = 180.0
+PHASE_RESTORE_WATCH_S: Final = 120.0
+PHASE_POLL_S: Final = 2.0
+PHASE_SWITCH_TTL_MIN: Final = 5  # minutes (easee_hass services.yaml); expires by itself
+PHASE_RESTORE_TTL_MIN: Final = 0  # no expiry: never falls back to the offline limit
+PHASE_CALL_TIMEOUT_S: Final = 20.0  # two tries fit in the 60 s wait at stop
+PHASE_VOLTS: Final = 230.0
+PHASE_MIN_CURRENT_A: Final = 1.0  # below this the phase estimate is left empty
+PHASE_STOPPED_W: Final = 100.0  # charger power at or below this counts as stopped
+PHASE_CHARGING_W: Final = 500.0  # charger power above this counts as charging
+
 CARD_FILE: Final = "headroom-probe-card.js"
 CARD_URL: Final = f"/{DOMAIN}/{CARD_FILE}"
 CARD_VERSION: Final = "0.0.3"

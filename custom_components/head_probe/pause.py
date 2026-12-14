@@ -144,6 +144,8 @@ class PauseTest:
         hass = probe.hass
         if probe.split.running:
             raise _RefusedError("the circuit split test is running")
+        if probe.phase.running:
+            raise _RefusedError("the phase switch test is running")
         if not hass.services.has_service(EASEE_DOMAIN, SERVICE_ACTION_COMMAND):
             raise _RefusedError("easee.action_command is not available")
         options = probe.action_command_options

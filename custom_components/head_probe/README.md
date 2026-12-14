@@ -13,7 +13,7 @@ dynamic limit from a number entity. It also records a two-car charging session o
 - **Answer sensors:** `sensor.headroom_probe_q1_answer` to `sensor.headroom_probe_q8_answer`,
   plus, for the two-car session and the Step 2 checks, `sensor.headroom_probe_circuit_answer`,
   `_pause_test_answer`, `_status_values_answer`, `_power_freshness_answer`,
-  `_session_energy_answer` and `_car_soc_answer` (all diagnostic). The state is a short answer. The `details` attribute holds the measurements. Details are left out of
+  `_session_energy_answer`, `_car_soc_answer` and `_phase_switch_test_answer` (all diagnostic). The state is a short answer. The `details` attribute holds the measurements. Details are left out of
   the recorder.
 - **Log lines:** every line starts with `Q1` to `Q8`.
 - **Report:** the **Log probe report** button writes all answers, the circuit summary
@@ -25,8 +25,15 @@ dynamic limit from a number entity. It also records a two-car charging session o
 The level 5 rules in [Testing.md](../../docs/Testing.md) apply.
 
 - All Easee calls go through `easee.async_call_easee`. It only allows
-  `easee.set_charger_dynamic_limit`, and `easee.action_command` with `pause` or `resume`. It
-  refuses every other command, and `set_charger_max_limit` and `set_circuit_max_limit` by name.
+  `easee.set_charger_dynamic_limit`, `easee.action_command` with `pause` or `resume`, and
+  `easee.set_circuit_dynamic_limit` in two shapes only (below). It refuses every other action,
+  and `set_charger_max_limit`, `set_circuit_max_limit`, `set_charger_phase_mode` and
+  `set_circuit_offline_limit` by name.
+- `set_circuit_dynamic_limit` must name the circuit in the data with exactly one of
+  `device_id`, `charger_id` or `circuit_id`, give `current_p1`, `current_p2`, `current_p3` and
+  `time_to_live` as whole numbers (0 to 40 A), and keep phase 1 at 6 A or more. Unequal phases
+  (a phase cut) need a time to live of 1 to 5 minutes, so they always expire by themselves.
+  Equal phases (the restore) may have any time to live, 0 included.
 - The probe sends nothing by itself. A limit is sent only when someone changes the number or
   presses a button. The control-like step computes `would_set_a` but never sends it. Watching
   both chargers and recording the timeline sends nothing.
@@ -35,6 +42,11 @@ The level 5 rules in [Testing.md](../../docs/Testing.md) apply.
   if one is set in the options), and always puts both starting limits back.
 - **Run pause/resume test** is the only button that sends `pause` and `resume`. It always
   sends `resume` at the end, and at once when it is aborted.
+- **Run phase switch test** is the only button that sends the circuit dynamic limit. It sends
+  the phase cut with a 5 minute time to live and always sends the restore (all three phases at
+  the circuit rating, no time to live) afterwards, at once if a call fails or the test is
+  aborted. After a restart it sends nothing; the 5 minute time to live ends the cut.
+- Only one of the three tests (split, pause/resume, phase switch) runs at a time.
 - The limit goes out without a time to live, as U5 requires. You can set a time to live in the
   options.
 - The first dynamic limit the charger reports is stored as `initial_limit` and logged as a
@@ -146,9 +158,60 @@ The pause/resume test needs someone present, with a car charging:
 4. The answer shows the status sequence after pause and after resume, when power reached zero
    and came back. Easee has no `paused` status of its own, so this shows what Headroom will see.
 
+### Phase switch test
+
+What it answers: when the circuit dynamic limit drops to one phase, how fast each charger on
+the circuit moves to one phase, whether charging stops and for how long, and how fast it goes
+back to three phases and resumes when the limit comes back. Høyre's phase mode is auto, so it
+should follow the circuit limit.
+
+It needs someone present and a car connected (charging is best, so the phase change shows in
+power and current):
+
+1. Enable on both chargers, then reload the probe: **current**, **output limit**, **reason
+   for no current** and **phase mode**. Enable **dynamic circuit limit** too; easee_hass puts
+   it only on the circuit's master charger, disabled. It is the only way to read the circuit
+   limit back. The test notes in `before.<charger>.missing_or_disabled` which ones are still
+   missing.
+2. Press **Run phase switch test**. It refuses, with a notification and the reason in the
+   answer sensor, if no charger on the circuit has a car connected (status `awaiting_start`,
+   `charging`, `completed`, `ready_to_charge`, `awaiting_authorization` or `de_authorizing`), if
+   the split or pause/resume test is running, or if `easee.set_circuit_dynamic_limit` is
+   missing.
+3. It records both chargers on the circuit every 2 s: 30 s baseline, then it sends
+   `easee.set_circuit_dynamic_limit` with `device_id` (of the charger picked in setup; easee_hass
+   looks up its circuit), `current_p1` = circuit rating, `current_p2` = `current_p3` = 0,
+   `time_to_live` = 5 (minutes), and records 3 minutes. Then it sends all three phases at the
+   rating with `time_to_live` = 0 (no expiry, so the circuit can never fall back to the unknown
+   offline limit afterwards) and records 2 more minutes. The rating is `circuit_ratedCurrent`
+   from the status attributes (20 A on the real home).
+4. Each sample has status, power (W), current (the `current` entity, the highest phase
+   current) and its per-terminal currents, reported dynamic charger limit, output limit, reason
+   for no current, Easee's `outputPhase` from the status attributes, the circuit limit if its
+   entity is enabled, and a phase estimate: power / (current x 230 V), rounded to 1 or 3 (empty
+   below 1 A or 100 W). Only samples where something changed are kept.
+5. Press the button again to restore at once. Unloading the probe or stopping Home Assistant
+   also restores at once.
+
+easee_hass skips a `set_circuit_dynamic_limit` with `time_to_live` 0 silently when the values it
+holds for the circuit already match. The test reads those values (read only) before the switch
+and before the restore, and says so if the restore may have been skipped. Check the circuit in
+the Easee app after the test either way.
+
+What to send back: the state of `sensor.headroom_probe_phase_switch_test_answer`, and
+`summaries.phase_switch.details.last` from the diagnostics download (the notification has the
+short version). Per charger the summary has `phases_before`, `phases_during` and
+`phases_after` (estimate and `outputPhase`), `to_one_phase_after_s` and
+`to_three_phases_after_restore_s`, `kept_charging_through_switch`, `stops_after_switch` with
+`stop_seconds_from_switch` and `stop_seconds_from_restore`, `resumed` and
+`charging_after_restore_s`, the first change of status, current and phases after each call,
+and the status sequences. `action` lists the exact fields sent and the fields easee_hass
+lists; `calls` has each call with its time and any error; `timeline` (columns in
+`timeline_columns`) has every sample that changed.
+
 After the session, press **Log probe report** and download diagnostics. The circuit summary
 and the split test results are under `summaries.circuit`, the pause/resume test under
-`summaries.pause`, the other Step 2 checks under `summaries.status`, `summaries.freshness`,
+`summaries.pause`, the phase switch test under `summaries.phase_switch`, the other Step 2 checks under `summaries.status`, `summaries.freshness`,
 `summaries.session` and `summaries.soc`, and the timeline and flapping counts under
 `timeline`.
 
@@ -189,6 +252,11 @@ and the split test results are under `summaries.circuit`, the pause/resume test 
   the timeline's store; the timeline itself only holds changes.
 - **Pause/resume test:** a background task, like the split test. Its results and a marker
   for a test still running are kept in the timeline's store.
+- **Phase switch test:** a background task too, polling every 2 s. Its last 5 results, and a
+  marker written just before the phase cut is sent, are kept in the timeline's store. The
+  marker is cleared once the restore went through; still set at the next start, it gives a
+  warning and nothing is sent. The answer sensor shows the last test in full and earlier ones
+  as summaries.
 - **Control-like step:** `async_track_time_interval` every 10 s, plus
   `async_track_state_change_event` and `async_track_state_report_event` on the meter entities.
 - **Test card:** `hass.http.async_register_static_paths([StaticPathConfig(...)])` in `async_setup`.

@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Headroom probe",
-        "description": "Throwaway probe. Pick the meter sensors and one Easee charger. The probe only sends the charger dynamic limit, and pause or resume in the pause/resume test, and only when you change its number entity or press one of its buttons. It records the states of every charger in a timeline.",
+        "description": "Throwaway probe. Pick the meter sensors and one Easee charger. The probe only sends the charger dynamic limit, pause or resume in the pause/resume test, and the circuit dynamic limit in the phase switch test, and only when you change its number entity or press one of its buttons. It records the states of every charger in a timeline.",
         "data": {
           "power_entity": "Import power",
           "hour_energy_entity": "Import this hour",
@@ -67,7 +67,7 @@
             "charger_device": "Easee charger"
           },
           "data_description": {
-            "charger_device": "Recorded in the timeline and the circuit summary. A limit is sent to it only by the Run circuit split test button, and put back afterwards."
+            "charger_device": "Recorded in the timeline and the circuit summary. A limit is sent to it only by the Run circuit split test button, and put back afterwards. The Run phase switch test button sets the dynamic limit of its circuit and puts all three phases back."
           }
         },
         "reconfigure": {
@@ -77,7 +77,7 @@
             "charger_device": "Easee charger"
           },
           "data_description": {
-            "charger_device": "Recorded in the timeline and the circuit summary. A limit is sent to it only by the Run circuit split test button, and put back afterwards."
+            "charger_device": "Recorded in the timeline and the circuit summary. A limit is sent to it only by the Run circuit split test button, and put back afterwards. The Run phase switch test button sets the dynamic limit of its circuit and puts all three phases back."
           }
         }
       },

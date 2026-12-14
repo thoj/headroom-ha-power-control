@@ -349,6 +349,8 @@ class SplitTest:
         hass = self.probe.hass
         if self.probe.pause.running:
             raise _RefusedError("the pause/resume test is running")
+        if self.probe.phase.running:
+            raise _RefusedError("the phase switch test is running")
         pair = self.probe.split_pair()
         if len(pair) < 2:
             raise _RefusedError("two chargers are needed; add the second one as a charger subentry")

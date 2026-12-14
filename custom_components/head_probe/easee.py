@@ -12,12 +12,34 @@ from homeassistant.helpers import entity_registry as er
 EASEE_DOMAIN: Final = "easee"
 SERVICE_DYNAMIC_LIMIT: Final = "set_charger_dynamic_limit"
 SERVICE_ACTION_COMMAND: Final = "action_command"
-# The probe may only send the charger dynamic limit, and action_command with pause or
-# resume (the pause/resume test). Everything else is refused.
-ALLOWED_SERVICES: Final = frozenset({SERVICE_DYNAMIC_LIMIT, SERVICE_ACTION_COMMAND})
+SERVICE_CIRCUIT_DYNAMIC_LIMIT: Final = "set_circuit_dynamic_limit"
+# The probe may only send the charger dynamic limit, action_command with pause or resume
+# (the pause/resume test), and the circuit dynamic limit in the narrow shapes the phase
+# switch test uses (see _check_circuit_dynamic_limit). Everything else is refused.
+ALLOWED_SERVICES: Final = frozenset(
+    {SERVICE_DYNAMIC_LIMIT, SERVICE_ACTION_COMMAND, SERVICE_CIRCUIT_DYNAMIC_LIMIT}
+)
 ALLOWED_ACTION_COMMANDS: Final = frozenset({"pause", "resume"})
-# Never called, by anything, ever (C4). Listed so the refusal message is explicit.
-FORBIDDEN_SERVICES: Final = frozenset({"set_charger_max_limit", "set_circuit_max_limit"})
+# Never called, by anything, ever (C4, and the phase switch test's safety rules). Listed so
+# the refusal message is explicit.
+FORBIDDEN_SERVICES: Final = frozenset(
+    {
+        "set_charger_max_limit",
+        "set_circuit_max_limit",
+        "set_charger_phase_mode",
+        "set_circuit_offline_limit",
+    }
+)
+
+# easee_hass services.py: set_circuit_dynamic_limit takes exactly one of device_id,
+# charger_id or circuit_id, then current_p1, current_p2, current_p3 (A, 0 to 40) and
+# time_to_live (minutes, 0 to 1080, 0 = no expiry).
+CIRCUIT_TARGET_FIELDS: Final = ("device_id", "charger_id", "circuit_id")
+CIRCUIT_PHASE_FIELDS: Final = ("current_p1", "current_p2", "current_p3")
+CIRCUIT_TTL_FIELD: Final = "time_to_live"
+CIRCUIT_MAX_A: Final = 40
+CIRCUIT_MIN_P1_A: Final = 6  # phase 1 never goes below 6 A, so the circuit never stops
+CIRCUIT_MAX_TTL_MIN: Final = 5  # a call that cuts a phase always expires within 5 minutes
 
 # The three ways the charger can be named in the call (Q1).
 TARGET_STYLES: Final = ("device_id", "target", "charger_id")
@@ -33,8 +55,9 @@ async def async_call_easee(
     data: dict[str, Any],
     target: dict[str, Any] | None = None,
 ) -> None:
-    """Call an allowed Easee action and wait for it. Refuse the two max limits, and every
-    action_command other than pause and resume."""
+    """Call an allowed Easee action and wait for it. Refuse the max limits, the phase mode
+    and the offline limit, every action_command other than pause and resume, and every
+    circuit dynamic limit other than the phase switch test's two shapes."""
     if service in FORBIDDEN_SERVICES:
         raise ForbiddenEaseeCallError(f"easee.{service} is forbidden (C4)")
     if service not in ALLOWED_SERVICES:
@@ -45,7 +68,51 @@ async def async_call_easee(
             raise ForbiddenEaseeCallError(
                 f"easee.action_command {command!r} is not allowed (only pause and resume)"
             )
+    if service == SERVICE_CIRCUIT_DYNAMIC_LIMIT:
+        _check_circuit_dynamic_limit(data, target)
     await hass.services.async_call(EASEE_DOMAIN, service, data, blocking=True, target=target)
+
+
+def _check_circuit_dynamic_limit(data: dict[str, Any], target: dict[str, Any] | None) -> None:
+    """Allow only the two circuit dynamic limits the phase switch test sends.
+
+    - Phase cut: phase 1 at least 6 A, any phase may be 0 A, and a time to live of 1 to 5
+      minutes, so it always expires by itself.
+    - Restore: all three phases equal (at least 6 A), any time to live (0 = no expiry).
+
+    The circuit is named in the data by exactly one of device_id, charger_id or circuit_id.
+    """
+    if target:
+        raise ForbiddenEaseeCallError("set_circuit_dynamic_limit: name the circuit in the data")
+    allowed = {*CIRCUIT_TARGET_FIELDS, *CIRCUIT_PHASE_FIELDS, CIRCUIT_TTL_FIELD}
+    if extra := sorted(set(data) - allowed):
+        raise ForbiddenEaseeCallError(f"set_circuit_dynamic_limit: unexpected fields {extra}")
+    if sum(1 for key in CIRCUIT_TARGET_FIELDS if key in data) != 1:
+        raise ForbiddenEaseeCallError(
+            "set_circuit_dynamic_limit: give exactly one of device_id, charger_id, circuit_id"
+        )
+    phases = [data.get(key) for key in CIRCUIT_PHASE_FIELDS]
+    ttl = data.get(CIRCUIT_TTL_FIELD)
+    for value in (*phases, ttl):
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ForbiddenEaseeCallError(
+                "set_circuit_dynamic_limit: all three phases and time_to_live must be given "
+                f"as whole numbers (got {phases}, time_to_live {ttl!r})"
+            )
+    p1, p2, p3 = phases
+    if not all(0 <= p <= CIRCUIT_MAX_A for p in phases) or ttl < 0:
+        raise ForbiddenEaseeCallError(f"set_circuit_dynamic_limit: out of range {phases}, {ttl}")
+    if p1 < CIRCUIT_MIN_P1_A:
+        raise ForbiddenEaseeCallError(
+            f"set_circuit_dynamic_limit: phase 1 {p1} A is below {CIRCUIT_MIN_P1_A} A"
+        )
+    if p1 == p2 == p3:
+        return  # restore: all phases equal
+    if not 1 <= ttl <= CIRCUIT_MAX_TTL_MIN:
+        raise ForbiddenEaseeCallError(
+            f"set_circuit_dynamic_limit: unequal phases {phases} need a time to live of 1 to "
+            f"{CIRCUIT_MAX_TTL_MIN} minutes (got {ttl})"
+        )
 
 
 def build_call(
@@ -79,6 +146,7 @@ ROLES: Final = (
     ("output_limit", "sensor", ("output_limit",)),
     ("reason_no_current", "sensor", ("reason_for_no_current", "reason_no_current")),
     ("phase_mode", "sensor", ("phase_mode",)),
+    ("circuit_limit", "sensor", ("dynamic_circuit_limit",)),  # master charger only
     ("status", "sensor", ("status",)),
     ("session_energy", "sensor", ("session_energy",)),
     ("lifetime_energy", "sensor", ("lifetime_energy",)),
