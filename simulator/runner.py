@@ -62,6 +62,7 @@ class RunResult:
     recorder: Recorder
     failures: list[str] = field(default_factory=list)
     timeline: Path | None = None
+    final_state: ControlState | None = None
 
     @property
     def ok(self) -> bool:
@@ -162,6 +163,7 @@ class _World:
     circuits: dict[str, SimCircuit]
     switches: dict[str, SimSwitch] = field(default_factory=dict)
     rooms: dict[str, SimThermostat] = field(default_factory=dict)
+    final_state: ControlState | None = None  # The controller's state after the last step.
 
 
 def _apply_override(config: ControlConfig, state: ControlState, spec: OverrideSpec) -> ControlState:
@@ -431,6 +433,7 @@ def _simulate(world: _World, recorder: Recorder) -> None:
                 ),
             )
             state = result.state
+            world.final_state = state
         assert result is not None
         commands = () if stopped else result.commands
 
@@ -610,7 +613,7 @@ def run_scenario(scenario: Scenario, output_dir: Path | None = None) -> RunResul
     figures = recorder.figures(scenario.hour_budget_kwh, _deadlines(world))
     if not failures:
         failures += check_expectations(world, recorder, figures)
-    result = RunResult(scenario, figures, recorder, failures)
+    result = RunResult(scenario, figures, recorder, failures, final_state=world.final_state)
     if failures and output_dir is not None:
         result.timeline = output_dir / f"{slug(scenario.name)}.csv"
         recorder.write_csv(result.timeline)

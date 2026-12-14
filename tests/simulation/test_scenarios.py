@@ -228,8 +228,21 @@ def test_K8_master_switch_hands_everything_back_and_takes_it_again() -> None:
     _run("master_switch")
 
 
-def test_O10_O11_another_service_changing_the_limit_is_reported() -> None:
-    _run("other_service")
+def test_O10_O11_O12_another_service_changing_the_limit_is_reported_and_logged() -> None:
+    result = _run("other_service")
+    assert result.final_state is not None
+    changes = result.final_state.chargers["garage"].limit_changes
+    # The five times another service set 16 A, each seen at the next step; the addon's own
+    # limit sent again in between is not logged.
+    assert [c.to_a for c in changes] == [16] * 5
+    assert all(c.from_a != 16 and c.sent_a == c.from_a for c in changes)
+    assert [c.at.astimezone(changes[0].at.tzinfo).strftime("%H:%M") for c in changes] == [
+        "16:30",
+        "16:32",
+        "16:34",
+        "16:36",
+        "16:38",
+    ]
 
 
 def test_replay_of_recorded_history_drives_the_house_load() -> None:

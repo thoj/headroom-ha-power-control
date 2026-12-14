@@ -26,6 +26,43 @@ def _shallow[T](obj: T) -> T:
     return clone
 
 
+@dataclass(frozen=True)
+class LimitChange:
+    """O12: a change of a charger's reported dynamic limit that the addon did not make."""
+
+    at: datetime
+    from_a: int
+    to_a: int
+    sent_a: int | None  # The limit the addon had sent, if any.
+    status: str
+    since_command_s: float | None  # Since the addon's last command to the charger.
+    last_command: str | None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "at": self.at.isoformat(),
+            "from_a": self.from_a,
+            "to_a": self.to_a,
+            "sent_a": self.sent_a,
+            "status": self.status,
+            "since_command_s": self.since_command_s,
+            "last_command": self.last_command,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> LimitChange:
+        since = data.get("since_command_s")
+        return cls(
+            at=datetime.fromisoformat(data["at"]),
+            from_a=int(data["from_a"]),
+            to_a=int(data["to_a"]),
+            sent_a=data.get("sent_a"),
+            status=str(data.get("status", "")),
+            since_command_s=None if since is None else float(since),
+            last_command=data.get("last_command"),
+        )
+
+
 @dataclass
 class ChargerState:
     """What the controller remembers about one charger."""
@@ -50,9 +87,21 @@ class ChargerState:
     seen_matching_a: int | None = None  # O11: the sent limit, once the charger reported it.
     foreign_changes: int = 0  # O11: changes away from it that the addon did not make.
     foreign_since: datetime | None = None
+    # O12: the reported limit at the last step, the addon's last command and the values it can
+    # explain, and the log. A tuple, so a copied state never shares a list it changes.
+    last_reported_a: int | None = None
+    last_command: str | None = None
+    last_command_at: datetime | None = None
+    expected_a: tuple[int, ...] = ()
+    limit_changes: tuple[LimitChange, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            "last_reported_a": self.last_reported_a,
+            "last_command": self.last_command,
+            "last_command_at": _iso(self.last_command_at),
+            "expected_a": list(self.expected_a),
+            "limit_changes": [c.to_dict() for c in self.limit_changes],
             "charge_now": self.charge_now,
             "excluded": self.excluded,
             "released": self.released,
@@ -98,6 +147,11 @@ class ChargerState:
             seen_matching_a=data.get("seen_matching_a"),
             foreign_changes=int(data.get("foreign_changes", 0)),
             foreign_since=_dt(data.get("foreign_since")),
+            last_reported_a=data.get("last_reported_a"),
+            last_command=data.get("last_command"),
+            last_command_at=_dt(data.get("last_command_at")),
+            expected_a=tuple(int(a) for a in data.get("expected_a", ())),
+            limit_changes=tuple(LimitChange.from_dict(c) for c in data.get("limit_changes", ())),
         )
 
 

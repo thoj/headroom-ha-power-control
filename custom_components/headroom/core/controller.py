@@ -44,11 +44,14 @@ from .circuit import (
 )
 from .const import (
     DEADLINE_CHECK,
+    EASEE_RESUME_A,
     FOREIGN_CHANGE_PERIOD,
     FOREIGN_CHANGES,
+    LIMIT_LOG_KEPT,
     MAX_HOURLY_TOTALS,
     MAX_RESENDS,
     NOT_DRAWING_W,
+    OWN_CHANGE_WINDOW,
     PHASE_CHANGE_GAP,
     PHASE_UP_HOLD,
     UNDER_DRAW_AFTER,
@@ -81,7 +84,7 @@ from .model import (
 )
 from .month import add_window_total, month_budget, month_key
 from .shed import Item, classify, may_restore, restore, shed
-from .state import CarState, ChargerState, ControlState
+from .state import CarState, ChargerState, ControlState, LimitChange
 
 # The meter reader's own hour counter may reset well after the clock hour: the amsleser.no
 # reader on the probe home resets about 42 s late. After the controller itself sees a
@@ -193,6 +196,7 @@ def step(config: ControlConfig, state: ControlState, readings: Readings) -> Step
         and c.id not in excluded
         and st.enabled
     }
+    _log_limit_changes(config, st, readings, managed, now)
     commands: list[Command] = []
     items = classify(
         config, st, readings.loads, readings.thermostats, now, start + window, commands
@@ -246,6 +250,7 @@ def step(config: ControlConfig, state: ControlState, readings: Readings) -> Step
         st.nothing_left_window = start
         commands.append(Notify(f"Nothing more can be reduced: {ctx.against_budget()}"))
 
+    _note_commands(st, commands, now)
     reasons = [c.reason for c in commands if not isinstance(c, Notify)]
     if reasons:
         st.last_reason = reasons[-1]
@@ -1241,6 +1246,64 @@ def _standing_limit(ctx: _Context, plan: _Plan, commands: list[Command]) -> None
         )
     )
     _record_send(cs, low, ctx)
+
+
+def _log_limit_changes(
+    config: ControlConfig,
+    st: ControlState,
+    readings: Readings,
+    managed: dict[str, ChargerReading],
+    now: datetime,
+) -> None:
+    """O12: log each change of a managed charger's reported limit that the addon did not make.
+
+    A change is the addon's own when it comes within OWN_CHANGE_WINDOW of the addon's last
+    command to the charger and lands on a value that command explains: the limit it sent, 0 A
+    after a pause or 32 A after a resume (C5). Unknown values are no change.
+    """
+    for charger in config.chargers:
+        cs = st.charger(charger.id)
+        reading = managed.get(charger.id)
+        if reading is None or reading.reported_limit_a is None:
+            cs.last_reported_a = None  # Not managed now, or unknown: start again from here.
+            continue
+        now_a = current_limit_a(reading.reported_limit_a)
+        before, cs.last_reported_a = cs.last_reported_a, now_a
+        if before is None or before == now_a:
+            continue
+        since = None if cs.last_command_at is None else now - cs.last_command_at
+        if since is not None and since <= OWN_CHANGE_WINDOW and now_a in cs.expected_a:
+            continue
+        change = LimitChange(
+            at=now,
+            from_a=before,
+            to_a=now_a,
+            sent_a=cs.last_sent_a,
+            status=reading.status.value,
+            since_command_s=None if since is None else round(since.total_seconds(), 1),
+            last_command=cs.last_command,
+        )
+        cs.limit_changes = (*cs.limit_changes, change)[-LIMIT_LOG_KEPT:]
+
+
+def _note_commands(st: ControlState, commands: list[Command], now: datetime) -> None:
+    """O12: remember the addon's last command to each charger and the values it explains."""
+    explained: dict[str, list[int]] = {}
+    last: dict[str, str] = {}
+    for command in commands:
+        if isinstance(command, SetChargerLimit):
+            explained.setdefault(command.charger_id, []).append(command.current_a)
+            last[command.charger_id] = f"limit {command.current_a} A"
+        elif isinstance(command, PauseCharger):
+            explained.setdefault(command.charger_id, []).append(0)
+            last[command.charger_id] = "pause"
+        elif isinstance(command, ResumeCharger):
+            explained.setdefault(command.charger_id, []).append(EASEE_RESUME_A)
+            last[command.charger_id] = "resume"
+    for charger_id, values in explained.items():
+        cs = st.charger(charger_id)
+        cs.expected_a = tuple(values)
+        cs.last_command, cs.last_command_at = last[charger_id], now
 
 
 def _notice_other_service(

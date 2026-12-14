@@ -45,7 +45,14 @@ from .model import (
     TurnOnLoad,
 )
 from .overrides import set_charge_now, set_enabled, set_excluded
-from .state import CarState, ChargerState, CircuitState, ControlState, ShedState
+from .state import (
+    CarState,
+    ChargerState,
+    CircuitState,
+    ControlState,
+    LimitChange,
+    ShedState,
+)
 
 __all__ = [
     "BudgetConfig",
@@ -66,6 +73,7 @@ __all__ = [
     "ControlMode",
     "ControlState",
     "DeadlineStatus",
+    "LimitChange",
     "LoadConfig",
     "LoadReading",
     "LoadView",

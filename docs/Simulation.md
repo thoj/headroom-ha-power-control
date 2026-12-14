@@ -86,7 +86,7 @@ Version 1 starts with these scenarios. The last column names the requirements ea
 | Charge now | The car skips its not-before time and goes ahead of a higher priority charger, within the budget | C18 |
 | Excluded charger | Set to its maximum once, then left alone, and its draw counts as house load | C18 |
 | Master switch | Off: loads back on, charger at its maximum, circuit limit released; on: control comes back | K8 |
-| Another service changes the limit | The addon sets its limit again and tells the user once | O10, O11 |
+| Another service changes the limit | The addon sets its limit again, tells the user once, and logs each change it did not make | O10, O11, O12 |
 | Replay of recorded history | A history CSV drives the house load, less the charger the simulation stands in for | Replay |
 
 ## Rules checked on every tick

@@ -29,6 +29,12 @@ MAX_RESENDS = 3
 # O11: this many changes to a charger limit by someone else within the period tell the user.
 FOREIGN_CHANGES = 3
 FOREIGN_CHANGE_PERIOD = timedelta(hours=1)
+# O12: a change this soon after the addon's own command to the value it explains is its own,
+# and how many changes by others are kept per charger.
+OWN_CHANGE_WINDOW = timedelta(seconds=30)
+LIMIT_LOG_KEPT = 50
+# Easee resumes a charger by setting its dynamic limit to this (probe 0.0.4).
+EASEE_RESUME_A = 32
 
 # Phase switching (C8 to C10).
 PHASE_UP_HOLD = timedelta(minutes=5)  # C9: room for the 3 phase minimum this long first.
