@@ -1,4 +1,5 @@
-"""Buttons: test every way of naming the charger, restore its limit, log the report."""
+"""Buttons: test every way of naming the charger, restore its limit, log the report, and
+run the circuit split test. Each press is the only thing that sends a limit."""
 
 from __future__ import annotations
 
@@ -26,7 +27,7 @@ async def async_setup_entry(
     probe = entry.runtime_data
     buttons: list[ButtonEntity] = [ReportButton(probe)]
     if probe.charger_device_id:
-        buttons += [TestTargetsButton(probe), RestoreLimitButton(probe)]
+        buttons += [TestTargetsButton(probe), RestoreLimitButton(probe), SplitTestButton(probe)]
     async_add_entities(buttons)
 
 
@@ -56,8 +57,23 @@ class RestoreLimitButton(ProbeEntity, ButtonEntity):
         await self.probe.async_restore_initial()
 
 
+class SplitTestButton(ProbeEntity, ButtonEntity):
+    """Hold three pairs of dynamic limits on two charging cars, then restore both.
+
+    Refused unless both chargers report charging. Pressing it again aborts the test.
+    """
+
+    def __init__(self, probe: Probe) -> None:
+        """Create."""
+        super().__init__(probe, "split_test", "Run circuit split test")
+
+    async def async_press(self) -> None:
+        """Start or abort. The test runs in the background."""
+        await self.probe.split.async_press()
+
+
 class ReportButton(ProbeEntity, ButtonEntity):
-    """Write all eight answers to the log and to a notification."""
+    """Write all answers to the log and to a notification."""
 
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 

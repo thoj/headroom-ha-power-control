@@ -37,10 +37,16 @@ from .model import (
 )
 from .state import ChargerState, ControlState
 
-# After a window rolls over, the meter's own hour counter is trusted once it has reset,
-# once its value fits a fresh window, or once this long has passed (M6).
-METER_ROLLOVER_GRACE = timedelta(seconds=60)
+# The meter reader's own hour counter may reset well after the clock hour: the amsleser.no
+# reader on the probe home resets about 42 s late. After the controller itself sees a
+# window roll over, it trusts the counter only once the counter has reset or its value
+# fits a fresh window, however long that takes; until then it uses integrated power (M6).
+# When the controller starts in the middle of a window, no stale value is expected, so the
+# counter is trusted once this long has passed since the window began.
+METER_START_GRACE = timedelta(seconds=120)
 METER_FRESH_TOLERANCE_KWH = 0.05
+# A gap between steps longer than this across a window boundary counts as a fresh start.
+CONTINUOUS_GAP = timedelta(minutes=5)
 
 _ACTIVE = (ChargerStatus.CHARGING, ChargerStatus.CONNECTED)
 
@@ -158,6 +164,7 @@ def _advance_window(st: ControlState, now: datetime, start: datetime, window: ti
     if st.window_start is None:
         st.window_start = start
         st.integrated_kwh = 0.0
+        st.window_from_rollover = False
     elif st.window_start != start:
         old_end = st.window_start + window
         if prev is not None and prev < old_end:
@@ -169,6 +176,9 @@ def _advance_window(st: ControlState, now: datetime, start: datetime, window: ti
         st.integrated_kwh = energy_kwh(power, now - carry_from)
         st.meter_hour_max_kwh = None
         st.meter_hour_trusted = False
+        st.meter_hour_offset_kwh = 0.0
+        # Only a boundary the controller ran through can leave a stale counter behind.
+        st.window_from_rollover = prev is not None and now - prev <= CONTINUOUS_GAP
     elif prev is not None:
         st.integrated_kwh += energy_kwh(power, now - prev)
 
@@ -184,15 +194,30 @@ def _energy_so_far(
     if not st.meter_hour_trusted:
         reset_seen = st.last_meter_hour_kwh is not None and value < st.last_meter_hour_kwh
         fits_fresh = value <= st.integrated_kwh + METER_FRESH_TOLERANCE_KWH
-        grace_over = meter.updated_at - start >= METER_ROLLOVER_GRACE
-        st.meter_hour_trusted = reset_seen or fits_fresh or grace_over
+        started_mid_window = (
+            not st.window_from_rollover and meter.updated_at - start >= METER_START_GRACE
+        )
+        if reset_seen or fits_fresh:
+            # A late reset books this window's first seconds to the previous hour. Integrated
+            # power since the window began, less what the counter has counted since its
+            # reset, puts that energy back.
+            st.meter_hour_offset_kwh = max(st.integrated_kwh - value, 0.0)
+            st.meter_hour_trusted = True
+        elif started_mid_window:
+            st.meter_hour_offset_kwh = 0.0
+            st.meter_hour_trusted = True
+    elif st.last_meter_hour_kwh is not None and value < st.last_meter_hour_kwh:
+        # The counter reset after it was trusted, for example when the controller started
+        # in the first seconds of a window. What it counted before the reset stays counted.
+        st.meter_hour_offset_kwh += st.last_meter_hour_kwh
     st.last_meter_hour_kwh = value
 
     if not st.meter_hour_trusted:
         return st.integrated_kwh
-    st.meter_hour_max_kwh = max(st.meter_hour_max_kwh or 0.0, value)
+    counted = value + st.meter_hour_offset_kwh
+    st.meter_hour_max_kwh = max(st.meter_hour_max_kwh or 0.0, counted)
     since_report = max(now - meter.updated_at, timedelta(0))
-    return value + energy_kwh(meter.power_w, since_report)
+    return counted + energy_kwh(meter.power_w, since_report)
 
 
 # ---------------------------------------------------------------- chargers

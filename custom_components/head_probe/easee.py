@@ -61,30 +61,69 @@ def charger_id_of(device: dr.DeviceEntry | None) -> str | None:
     return None
 
 
-def _role(entry: er.RegistryEntry) -> str | None:
-    key = f"{entry.translation_key or ''} {entry.unique_id} {entry.entity_id}".lower()
-    if entry.domain != "sensor":
-        return None
-    if "dynamic_charger_limit" in key or ("dynamic" in key and "charger" in key):
-        return "dynamic_limit"
-    if entry.entity_id.endswith("_status") or entry.translation_key == "status":
-        return "status"
-    if (entry.original_device_class or entry.device_class) == "power" or key.endswith("_power"):
-        return "power"
-    return None
+# (role, entity domain, key). Matched against the translation key, the unique_id after the
+# charger serial, and the end of the entity id, in this order, so reason_for_no_current is
+# tried before current.
+ROLES: Final = (
+    ("dynamic_limit", "sensor", "dynamic_charger_limit"),
+    ("output_limit", "sensor", "output_limit"),
+    ("reason_no_current", "sensor", "reason_for_no_current"),
+    ("phase_mode", "sensor", "phase_mode"),
+    ("status", "sensor", "status"),
+    ("power", "sensor", "power"),
+    ("current", "sensor", "current"),
+    ("voltage", "sensor", "voltage"),
+    ("online", "binary_sensor", "online"),
+)
+
+
+def _names(entry: er.RegistryEntry, serial: str | None) -> set[str]:
+    """Return the exact names an entity can be matched by."""
+    names = {entry.entity_id.split(".", 1)[1].lower()}
+    if key := (entry.translation_key or "").lower():
+        names |= {key, key.removeprefix("easee_")}
+    uid = str(entry.unique_id).lower()
+    names.add(uid)
+    if serial and uid.startswith(f"{serial.lower()}_"):
+        names.add(uid[len(serial) + 1 :])
+    return names
+
+
+def _role(entry: er.RegistryEntry, serial: str | None = None) -> tuple[str | None, bool]:
+    """Guess the role of one Easee entity. Return (role, matched by an exact name)."""
+    names = _names(entry, serial)
+    object_id = entry.entity_id.split(".", 1)[1].lower()
+    for role, domain, key in ROLES:
+        if entry.domain == domain and key in names:
+            return role, True
+    for role, domain, key in ROLES:
+        if entry.domain == domain and object_id.endswith(f"_{key}"):
+            return role, False
+    if entry.domain == "sensor" and (entry.original_device_class or entry.device_class) == "power":
+        return "power", False
+    return None, False
 
 
 def describe_device_entities(
-    hass: HomeAssistant, device_id: str
+    hass: HomeAssistant, device_id: str, serial: str | None = None
 ) -> tuple[dict[str, str], list[dict[str, Any]]]:
-    """Return (role -> entity_id, one info dict per entity) for an Easee device (Q2)."""
+    """Return (role -> entity_id, one info dict per entity) for an Easee device (Q2).
+
+    Only enabled entities get a role. A disabled entity that would fit a role is listed
+    with role_guess set and disabled_by filled in, so it can be enabled by hand.
+    """
     roles: dict[str, str] = {}
     infos: list[dict[str, Any]] = []
     ent_reg = er.async_get(hass)
-    for entry in er.async_entries_for_device(ent_reg, device_id, include_disabled_entities=True):
-        role = _role(entry)
-        if role and role not in roles and entry.disabled_by is None:
-            roles[role] = entry.entity_id
+    entries = er.async_entries_for_device(ent_reg, device_id, include_disabled_entities=True)
+    guesses = {entry.entity_id: _role(entry, serial) for entry in entries}
+    for want_exact in (True, False):  # exact names win over entity id suffixes
+        for entry in entries:
+            role, exact = guesses[entry.entity_id]
+            if role and exact == want_exact and role not in roles and entry.disabled_by is None:
+                roles[role] = entry.entity_id
+    for entry in entries:
+        role = guesses[entry.entity_id][0]
         state = hass.states.get(entry.entity_id)
         infos.append(
             {

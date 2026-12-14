@@ -38,6 +38,7 @@ from .const import (
     STORAGE_VERSION,
 )
 from .probe import Probe, ProbeConfigEntry
+from .timeline import timeline_store_key
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -86,8 +87,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: ProbeConfigEntry) -> bo
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Remove the store and the Lovelace resource when the probe is deleted."""
+    """Remove the stores and the Lovelace resource when the probe is deleted."""
     await Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}").async_remove()
+    await Store(hass, STORAGE_VERSION, timeline_store_key(entry.entry_id)).async_remove()
     lovelace = hass.data.get(LOVELACE_DATA)
     if lovelace is None or not isinstance(lovelace.resources, ResourceStorageCollection):
         return
@@ -139,6 +141,8 @@ async def _async_update_listener(hass: HomeAssistant, entry: ProbeConfigEntry) -
         for sid in added:
             for add in probe.subentry_adders:
                 add(entry.subentries[sid])
+        for sid in removed:
+            probe.remove_charger(sid)
         # Home Assistant drops the registry entries of a deleted subentry right after
         # this listener starts (it runs eagerly), so yield once before checking.
         await asyncio.sleep(0)

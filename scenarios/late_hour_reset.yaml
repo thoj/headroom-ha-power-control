@@ -1,0 +1,22 @@
+# The meter reader's hour counter resets 75 s after the clock hour (the real reader on the
+# probe home resets about 42 s late). For those seconds it still shows the last hour's total.
+# The charger must not be paused for it, and the energy before the reset must still count,
+# so no hour goes over the budget. Covers M3 and M6.
+name: meter hour resets late
+start: "2026-01-15T17:00:00"
+end: "21:00"
+hour_budget_kwh: 10
+house_base_w: 4000
+meter:
+  interval_s: 10
+  clock_offset_s: -75
+chargers:
+  - name: garage
+    phase_mode: 3 phase
+    max_current_a: 16
+    car: {capacity_kwh: 100, charge: 10, target: 100}
+expect:
+  # 9.7 kWh usable (10 minus the 0.3 margin); a little over shows energy lost at the reset.
+  highest_hour_kwh: 9.75
+  hours_over_budget: 0
+  max_pauses: 0

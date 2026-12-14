@@ -7,14 +7,17 @@ repository: HACS takes the first folder in `custom_components/`, and `head_probe
 the results table at the bottom is kept, and it goes into the Requirements tab.
 
 The probe reads the meter entities, shows projected hour use, and sets one Easee charger's
-dynamic limit from a number entity. It answers each question in three places:
+dynamic limit from a number entity. It also records a two-car charging session on its own
+(see [Two-car session](#two-car-session)). It answers each question in three places:
 
-- **Answer sensors:** `sensor.headroom_probe_q1_answer` to `sensor.headroom_probe_q8_answer`
-  (diagnostic). The state is a short answer. The `details` attribute holds the measurements.
-  Details are left out of the recorder.
+- **Answer sensors:** `sensor.headroom_probe_q1_answer` to `sensor.headroom_probe_q8_answer`,
+  plus `sensor.headroom_probe_circuit_answer` for the two-car session (diagnostic). The state
+  is a short answer. The `details` attribute holds the measurements. Details are left out of
+  the recorder.
 - **Log lines:** every line starts with `Q1` to `Q8`.
-- **Report:** the **Log probe report** button writes all eight answers to the log and to a
-  notification. **Download diagnostics** on the integration page gives every detail as JSON.
+- **Report:** the **Log probe report** button writes all answers, the circuit summary
+  included, to the log and to a notification. **Download diagnostics** on the integration page
+  gives every detail as JSON, and the whole timeline.
 
 ## Safety
 
@@ -24,7 +27,11 @@ The level 5 rules in [Testing.md](../../docs/Testing.md) apply.
   `easee.set_charger_dynamic_limit`, and it refuses `set_charger_max_limit` and
   `set_circuit_max_limit` by name.
 - The probe sends nothing by itself. A limit is sent only when someone changes the number or
-  presses a button. The control-like step computes `would_set_a` but never sends it.
+  presses a button. The control-like step computes `would_set_a` but never sends it. Watching
+  both chargers and recording the timeline sends nothing.
+- **Run circuit split test** is the only button that sends limits to the second charger. It
+  never sets less than 6 A or more than a charger's starting limit, sends no time to live (even
+  if one is set in the options), and always puts both starting limits back.
 - The limit goes out without a time to live, as U5 requires. You can set a time to live in the
   options.
 - The first dynamic limit the charger reports is stored as `initial_limit` and logged as a
@@ -61,7 +68,51 @@ The level 5 rules in [Testing.md](../../docs/Testing.md) apply.
 | Q6 | Within one clock hour, reload the integration, then restart Home Assistant. Q6 should show that the hour total was restored, along with the gap and the load count. |
 | Q7 | After an hour or more, read Q7: step count per trigger, step time, event loop lag (sampled every second) and drift of the 10 second timer. |
 | Q8 | Reload the browser, edit a dashboard, choose **Add card** and search for "Headroom probe card". Add the card. Q8 counts each time the card renders in a browser. If resources are kept in YAML, set the option **How the test card is registered** to **Extra frontend module** and try again. |
-| End | Press **Restore initial limit** and check the limit in the Easee app. Press **Log probe report** and download diagnostics. Copy the answers into the table below. Delete the integration, which also removes its store and its Lovelace resource. Then delete the folder and restart. |
+| End | Press **Restore initial limit** and check the limit in the Easee app. Press **Log probe report** and download diagnostics. Copy the answers into the table below. Delete the integration, which also removes its stores and its Lovelace resource. Then delete the folder and restart. |
+
+## Two-car session
+
+The probe watches the charger picked in setup and every charger subentry (add Venstre with
+the **+** menu if it is not there). Without anyone doing anything it records:
+
+- **Timeline:** every state change of each charger's status, power, current, output limit,
+  dynamic charger limit, reason for no current, phase mode and online entities, and of the
+  meter power entity. `unavailable` and `unknown` are recorded as states. Changes of
+  attributes only are counted, not recorded.
+- **Flapping:** each change to unavailable or unknown is counted per entity, with its time and
+  how long it lasted. Changes within 10 s of each other count as one burst. Q2 shows the totals.
+- **Circuit summary** (`sensor.headroom_probe_circuit_answer`): how long both chargers charged
+  at the same time, each charger's current against its reported limit while both charged, and
+  the summed current against the circuit rating (`circuit_ratedCurrent` from the status
+  attributes, else 20 A).
+
+Before the session:
+
+- Enable the disabled Easee entities on both chargers (current, output limit, reason for no
+  current, phase mode, online), then reload the probe. Q2's details list the missing ones under
+  `missing_roles_and_disabled_entity`.
+- Check the circuit dynamic limit in the Easee app. An earlier time-to-live test may have left
+  it lower than 20 A, which would cap both cars.
+- Tibber smart charging may delay the start, or pause and resume charging on its own. The
+  timeline records that too.
+
+The split test needs someone present, with both cars charging:
+
+1. Check that both status entities show `charging`. Otherwise the button refuses, with a
+   notification.
+2. Press **Run circuit split test**. It records both dynamic limits as the starting limits,
+   then holds three steps of about 3 minutes each: Høyre 6 A and Venstre at its starting limit,
+   then Høyre at its starting limit and Venstre 6 A, then both 10 A (lower if a starting limit
+   is lower). It records each charger's average current, power and reported limit per step.
+3. It stops at once if either car stops charging, if the button is pressed again, or if the
+   probe is unloaded. It then puts both starting limits back. A notification shows the result.
+   Check both limits in the Easee app afterwards. If Home Assistant dies during the test, the
+   probe says so at the next start and shows the starting limits; it does not send them by
+   itself.
+
+After the session, press **Log probe report** and download diagnostics. The circuit summary
+and the split test results are under `summaries.circuit`, and the timeline and flapping
+counts are under `timeline`.
 
 ## How the probe works
 
@@ -79,6 +130,17 @@ The level 5 rules in [Testing.md](../../docs/Testing.md) apply.
 - **Stored state:** `helpers.storage.Store` with the key `head_probe.<entry_id>`. It writes
   30 s after a change with `async_delay_save`, which also writes when Home Assistant stops. It
   also writes directly on unload.
+- **Chargers:** the charger picked in setup and every charger subentry, also ones added or
+  deleted at runtime. Each gets its own role guesses (matched by translation key, unique_id
+  suffix or entity id suffix), update intervals and read-backs.
+- **Timeline:** a ring buffer of 60,000 samples `[unix time, entity id without domain, state]`,
+  which holds well over 24 hours at the rates seen on the real home. It has its own store,
+  `head_probe.<entry_id>.timeline`, written 5 minutes after the first unsaved sample, on
+  unload and when Home Assistant stops. Start and stop markers show restart gaps.
+- **Circuit summary:** built from the timeline sample by sample, time-weighted. An unavailable
+  state keeps the last known value, and gaps over 15 minutes and restarts are not counted.
+  The split test runs in the background and calls only `easee.set_charger_dynamic_limit`
+  through `easee.async_call_easee`.
 - **Control-like step:** `async_track_time_interval` every 10 s, plus
   `async_track_state_change_event` and `async_track_state_report_event` on the meter entities.
 - **Test card:** `hass.http.async_register_static_paths([StaticPathConfig(...)])` in `async_setup`.
@@ -92,21 +154,35 @@ The level 5 rules in [Testing.md](../../docs/Testing.md) apply.
 
   ```yaml
   resources:
-    - url: /head_probe/headroom-probe-card.js?v=0.0.1
+    - url: /head_probe/headroom-probe-card.js?v=0.0.2
       type: module
   ```
 
 ## Results
 
-Filled in on the real home. Home Assistant version: ____ Easee integration version: ____
+Filled in on the real home from the probe reports of 2026-12-14 (11:01 and 11:18), a later Q2
+check and two diagnostics downloads (after a restart, and about 12:35 after a full hour). Home Assistant version: 2026.12.2 (Home
+Assistant OS). Easee integration version: 2026.11.0 (pyeasee 0.8.22).
+Chargers found: Høyre (Easee Home, charger_id EHHY2EJK) and Venstre (Easee Home, EHFC2HHG).
+The probe ran on Høyre.
 
 | Q | Question | Answer |
 | --- | --- | --- |
-| Q1 | Can the integration call the Easee actions for a charger picked in setup, and how is that charger named in the call? | |
-| Q2 | Which Easee entities give status, power and the reported limit, and how fast do they update? | |
-| Q3 | How often do the meter entities update, and is the hour import entity usable as it is? | |
-| Q4 | Does a setup flow with entity pickers filtered by unit work as planned? | |
-| Q5 | Which Home Assistant mechanism lets chargers, cars and loads be added and removed without a restart? | |
-| Q6 | How is state stored so that it survives a restart? | |
-| Q7 | Can the control step run every 10 seconds, and on every meter update, without slowing Home Assistant? | |
-| Q8 | Can the integration serve a one-line test card and register it by itself, so it shows up in the card picker? | |
+| Q1 | Can the integration call the Easee actions for a charger picked in setup, and how is that charger named in the call? | **Yes.** `easee.set_charger_dynamic_limit` accepted all three forms: `device_id` in the data, `target: {device_id}`, and `charger_id` (the Easee serial). Its listed fields are `current`, `device_id` and `time_to_live`. The probe uses `device_id`, which fits a device picked in setup. Q2 shows the charger applied the limit, not only that the call was accepted. |
+| Q2 | Which Easee entities give status, power and the reported limit, and how fast do they update? | **Partly answered.** Status `sensor.hoyre_status`, power `sensor.hoyre_power` (kW), reported limit `sensor.hoyre_dynamic_charger_limit`. The reported limit changes 0.7 to 1.3 s after a set. A limit above the circuit rating is clamped: 32 A left the reported limit at 20 A, so no update came. Setting the value it already has gives no update either. Over about 1.5 hours status changed 34 times (every 19 s on average, gaps up to 417 s), power 12 times and current 18 times. Most Easee entities changed together in bursts, up to 129 s apart, even ones that rarely change (cost, LED strip, switches). That most likely means the entities go unavailable and come back; it is not yet confirmed. **Open:** whether a car was charging, the update rates while one charges, and whether the entities really flap to unavailable. |
+| Q3 | How often do the meter entities update, and is the hour import entity usable as it is? | **Yes.** Import power (`sensor.ams_4010_p`, W) writes every 3.6 to 20.0 s, about 10 s on average (n=386). Hour import (`sensor.ams_4010_houruse`, kWh) writes every 3.6 to 20.2 s, about 11 s on average (n=352). Every write is a real change. **The hour entity resets 42 s after :00**: at 12:00:41 it went from 3.11 to 0.01 kWh, so for 42 s it still shows the last hour plus the new hour's first seconds. Headroom's control logic now waits for that reset however late it comes, using integrated power until then, and keeps the energy from before the reset (scenario `late_hour_reset`). For the hour 11 to 12 it reported 3.11 kWh against 2.85 kWh integrated; the restart gap (about 0.21 kWh) and the 42 s overlap (about 0.04 kWh) explain the difference, so integration agrees with the meter to about 0.01 kWh. Both entities were briefly unavailable around the restart. |
+| Q4 | Does a setup flow with entity pickers filtered by unit work as planned? | **Yes, with a workaround.** The entity selector has no unit filter. The power picker filters on device class power and checks the unit on submit. One sensor in W/kW without that device class is hidden (`sensor.hovden_power`). The hour picker offers a computed list of Wh/kWh sensors. The device picker filtered to the Easee integration offers both chargers. The counts differed between runs (78 then 8 power sensors offered, 1 then 0 with a wrong unit), so they are not a reliable figure. |
+| Q5 | Which Home Assistant mechanism lets chargers, cars and loads be added and removed without a restart? | **Yes.** Config subentries. Adding a charger (Venstre), a car and a load, and deleting the car, all took effect in place without a reload or restart (0.1 to 2.5 ms). |
+| Q6 | How is state stored so that it survives a restart? | **Yes.** `helpers.storage.Store` with the key `head_probe.<entry_id>`. After a restart the store loaded in 21 ms, and the hour total (1.03 kWh) came back for the same clock hour, 215 s after the last save. The stored initial limit and card count survived too. |
+| Q7 | Can the control step run every 10 seconds, and on every meter update, without slowing Home Assistant? | **Yes.** Over about 1.5 hours: 1139 steps (393 timer, 740 meter change), calculation 0.13 ms at most, 2.3 ms at most with entity writes. The 10 s timer drifts 2.1 ms at most. Event loop lag averaged 1.0 ms with rare spikes up to 414 ms (n=3930); the step's own time rules it out as the cause, so other integrations are the likely source. |
+| Q8 | Can the integration serve a one-line test card and register it by itself, so it shows up in the card picker? | **Mostly yes.** The card is served at `/head_probe/headroom-probe-card.js`, and the integration created the dashboard resource itself (dashboards in storage mode); after the restart it found it already registered. The card rendered in a browser 5 times. **Open:** check by eye that it shows in the card picker. |
+
+### Charger setup found
+
+Seen in the Easee entity attributes. These bear on open questions in the requirements.
+
+- Høyre and Venstre share one circuit, 522981, rated 20 A; the site is rated 40 A. Both chargers together draw at most 20 A per phase, and the circuit dynamic limit (safety net and phase switching) acts on both at once.
+- Høyre's phase mode is auto (`config_phaseMode` 2).
+- Smart charging is on (`switch.hoyre_smart_charging`) and the operator is Tibber (`sensor.hoyre_operator`). The initial dynamic limit was 20 A.
+- The integration disables several useful entities by default: reason for no current, output limit, current, phase mode, voltage and max charger limit. No circuit-limit entity sits on the charger device.
+- A circuit dynamic limit set with a time to live did not appear to reset. Not settled: the time to live unit, how the circuit limit was read, and whether Tibber set it again are all unknown.

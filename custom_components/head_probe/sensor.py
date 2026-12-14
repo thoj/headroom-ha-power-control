@@ -102,7 +102,7 @@ class QuestionSensor(ProbeEntity, SensorEntity):
 
     def __init__(self, probe: Probe, key: str) -> None:
         """Create."""
-        super().__init__(probe, key, f"{key.upper()} answer")
+        super().__init__(probe, key, f"{key.upper() if key[0] == 'q' else key.title()} answer")
         self._key = key
 
     @property

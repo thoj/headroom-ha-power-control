@@ -60,19 +60,23 @@ class ControlState:
     """Everything the controller remembers between steps.
 
     ``integrated_kwh`` is this window's import built from power over time (M3).
-    ``meter_hour_max_kwh`` is the highest hour import the meter reported in this window,
-    and ``meter_hour_trusted`` turns on once the meter's own hour counter has rolled over
-    into this window, so a meter clock a few seconds behind cannot carry the last hour's
-    total into the new one (M6).
+    ``meter_hour_trusted`` turns on once the meter's own hour counter has reset into this
+    window, so a counter that resets late cannot carry the last hour's total into the new
+    one (M6). ``meter_hour_offset_kwh`` is this window's energy from before that reset, which
+    the counter booked to the previous hour. ``meter_hour_max_kwh`` is the highest corrected
+    hour import seen in this window. ``window_from_rollover`` is set when the controller ran
+    through the boundary into this window, so a stale counter value is possible.
     """
 
     window_start: datetime | None = None
+    window_from_rollover: bool = False
     integrated_kwh: float = 0.0
     last_step_at: datetime | None = None
     last_power_w: float | None = None
     meter_hour_max_kwh: float | None = None
     last_meter_hour_kwh: float | None = None
     meter_hour_trusted: bool = False
+    meter_hour_offset_kwh: float = 0.0
     hourly_totals: tuple[tuple[datetime, float], ...] = ()
     safe_mode: bool = False
     headroom_positive_since: datetime | None = None
@@ -91,12 +95,14 @@ class ControlState:
         return {
             "version": 1,
             "window_start": _iso(self.window_start),
+            "window_from_rollover": self.window_from_rollover,
             "integrated_kwh": self.integrated_kwh,
             "last_step_at": _iso(self.last_step_at),
             "last_power_w": self.last_power_w,
             "meter_hour_max_kwh": self.meter_hour_max_kwh,
             "last_meter_hour_kwh": self.last_meter_hour_kwh,
             "meter_hour_trusted": self.meter_hour_trusted,
+            "meter_hour_offset_kwh": self.meter_hour_offset_kwh,
             "hourly_totals": [[start.isoformat(), kwh] for start, kwh in self.hourly_totals],
             "safe_mode": self.safe_mode,
             "headroom_positive_since": _iso(self.headroom_positive_since),
@@ -108,12 +114,14 @@ class ControlState:
     def from_dict(cls, data: dict[str, Any]) -> ControlState:
         return cls(
             window_start=_dt(data.get("window_start")),
+            window_from_rollover=bool(data.get("window_from_rollover", False)),
             integrated_kwh=float(data.get("integrated_kwh", 0.0)),
             last_step_at=_dt(data.get("last_step_at")),
             last_power_w=data.get("last_power_w"),
             meter_hour_max_kwh=data.get("meter_hour_max_kwh"),
             last_meter_hour_kwh=data.get("last_meter_hour_kwh"),
             meter_hour_trusted=bool(data.get("meter_hour_trusted", False)),
+            meter_hour_offset_kwh=float(data.get("meter_hour_offset_kwh", 0.0)),
             hourly_totals=tuple(
                 (datetime.fromisoformat(start), float(kwh))
                 for start, kwh in data.get("hourly_totals", [])

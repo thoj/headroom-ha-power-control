@@ -39,7 +39,7 @@ The addon reads the meter through the Home Assistant entities that the amsleser.
 - **M1 (must)** Every meter value is a Home Assistant entity that the user picks during setup. Any sensor with the right unit works, so the addon is not tied to one reader.
 - **M2 (must)** Two values are required: active import power in W, and energy imported so far this clock hour in kWh.
 - **M3 (must)** When the reader gives no value for this hour's import, the addon builds it by summing import power over time. The meter's own cumulative counter is not enough, because Norwegian meters update it only once an hour.
-- **M4 (should)** Two more entities are optional: current active month threshold, and maximum hour this month. The reader's MQTT payload lists both, together with consumption this hour ([amsleser.no wiki](https://wiki.amsleser.no/en/api/mqtt)).
+- **M4 (should)** Two more entities are optional: current active month threshold, and maximum hour this month. The reader's MQTT payload lists both, together with consumption this hour ([amsleser.no wiki](https://wiki.amsleser.no/en/api/mqtt)). On the installed reader the month maximum entity is the average of the month's three peaks, not the highest single hour, and the three peaks are entities of their own; see the answered open question below.
 - **M5 (must)** The meter counts as lost when no new power value has arrived for 60 seconds. The addon then enters safe mode, described under control behaviour.
 - **M6 (must)** Hour boundaries follow the Home Assistant clock. The safety margin covers the few seconds the meter's own clock may differ.
 - **M7 (must)** Only import counts. Export and solar production are ignored in version 1.
@@ -328,7 +328,11 @@ Version 1 leaves these out to stay simple:
 - [ ] Which phase mode must a switchable charger have for the phase 3 at 0 A method to work: 3 phase or auto?
 - [ ] Does the car keep charging when the circuit limit moves a session between 1 and 3 phases?
 - [ ] When two chargers share one Easee circuit, the circuit limit switches phases for both. Is that acceptable, and do the per-charger limits still decide the split?
-- [ ] Which amsleser.no values arrive as Home Assistant entities on the installed firmware: hour import, month threshold, month maximum?
+  - **Partly answered (2026-12-14):** the two chargers on the real home, Høyre and Venstre, share one circuit rated 20 A. So both together draw at most 20 A per phase, a charger limit above 20 A is clamped to 20 A, and the circuit dynamic limit sets the safety net and the phases for both at once. Still open: whether the per-charger limits decide the split, which needs two cars charging at the same time.
+- [x] Which amsleser.no values arrive as Home Assistant entities on the installed firmware: hour import, month threshold, month maximum?
+  - **Answer (2026-12-14, Pow-K+ firmware v2.3.6):** all three do. Active import (W) updates about every 10 s and Current hour used (kWh) about every 12.5 s, so M3's summing of power is only a fallback. Tariff threshold (kWh) is the month threshold for B6; it showed 15.00 kWh. Month max (kWh) is the **average of the three month peaks**, not the highest hour: peaks 15.64, 13.50 and 15.55 kWh average to the 14.90 it showed. Current month peak 1, 2 and 3 are entities too, so the addon's own B7 calculation can be checked against them.
+  - The reader also gives Tariff threshold 1 to 9 (Unknown: no step list set in the reader), per-phase currents and voltages, and prices, all out of scope for version 1. A stale duplicate "Current month peak 3" entity showed Unknown and should not be picked.
+  - Phase voltages of about 237 V do not show whether the grid is 230 V IT or 400 V TN, which the line voltage setting (C11) needs.
 - [ ] Which tariff steps and peak rule does the local grid company use?
 - [ ] Is the default reduction order right: slow down chargers, shed loads and thermostats, then pause chargers?
 - [ ] With no price logic, should a car start charging at plug-in, or wait for a not-before time by default?

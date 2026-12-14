@@ -267,6 +267,75 @@ def test_M6_meter_clock_behind_does_not_carry_last_hour_into_the_new_one() -> No
     assert fresh.state.meter_hour_trusted
 
 
+def _through_boundary(cfg, hour_values):  # type: ignore[no-untyped-def]
+    """Run the last minute of an hour at 3.6 kW, then feed the meter hour values given,
+    one per 10 s step from the boundary. Returns the step results after the boundary."""
+    state, _, _ = run_constant(
+        cfg, T0 + timedelta(minutes=59), timedelta(seconds=50), 3600, {}, hour_kwh=3.5
+    )
+    results = []
+    for i, value in enumerate(hour_values):
+        result = step(
+            cfg, state, readings(T0 + timedelta(hours=1) + TEN_S * i, 3600, {}, hour_kwh=value)
+        )
+        state = result.state
+        results.append(result)
+    return results
+
+
+def test_M6_late_meter_reset_waits_for_the_reset() -> None:
+    # The counter keeps showing the last hour for 80 s, longer than any fixed grace period.
+    stale = [3.5 + 0.01 * i for i in range(9)]
+    results = _through_boundary(config(10.0), [*stale, 0.0])
+    assert all(r.status.energy_kwh < 0.1 for r in results)
+    assert not results[-2].state.meter_hour_trusted
+    assert results[-1].state.meter_hour_trusted
+
+
+def test_M6_energy_before_a_late_reset_is_kept() -> None:
+    # Reset after 40 s: the counter starts again from 0, but 40 s at 3.6 kW (0.04 kWh) were
+    # already used in this hour.
+    results = _through_boundary(config(10.0), [3.5, 3.51, 3.52, 3.53, 0.0, 0.01])
+    assert results[4].state.meter_hour_offset_kwh == pytest.approx(0.04)
+    assert results[4].status.energy_kwh == pytest.approx(0.04)
+    assert results[5].status.energy_kwh == pytest.approx(0.05)
+
+
+def test_M6_hour_total_includes_energy_before_the_reset() -> None:
+    cfg = config(10.0)
+    results = _through_boundary(cfg, [3.5, 3.51, 0.0])
+    state = results[-1].state
+    now = T0 + timedelta(hours=1) + TEN_S * 2
+    while now < T0 + timedelta(hours=2):
+        now += TEN_S
+        value = 3.6 * (now - (T0 + timedelta(hours=1, seconds=20))).total_seconds() / 3600
+        state = step(cfg, state, readings(now, 3600, {}, hour_kwh=round(value, 4))).state
+    assert state.hourly_totals[-1][1] == pytest.approx(3.6, abs=0.02)
+
+
+def test_M6_restart_across_the_boundary_trusts_the_meter_after_grace() -> None:
+    cfg = config(10.0)
+    state, _, _ = run_constant(
+        cfg, T0 + timedelta(minutes=50), timedelta(minutes=5), 3600, {}, hour_kwh=3.0
+    )
+    later = T0 + timedelta(hours=1, minutes=10)
+    result = step(cfg, state, readings(later, 3600, {}, hour_kwh=0.6))
+    assert not result.state.window_from_rollover
+    assert result.state.meter_hour_trusted
+    assert result.status.energy_kwh == pytest.approx(0.6)
+
+
+def test_M6_reset_after_trusting_keeps_what_was_counted() -> None:
+    cfg = config(10.0)
+    boundary = T0 + timedelta(hours=1)
+    state = ControlState()
+    for i, value in enumerate([0.0, 0.03, 0.06, 0.08, 0.0, 0.01]):
+        result = step(cfg, state, readings(boundary + TEN_S * i, 3600, {}, hour_kwh=value))
+        state = result.state
+    assert state.meter_hour_offset_kwh == pytest.approx(0.08)
+    assert result.status.energy_kwh == pytest.approx(0.09)
+
+
 def test_M6_meter_hour_trusted_after_grace_period() -> None:
     cfg = config(10.0)
     result = step(cfg, ControlState(), readings(T0 + timedelta(minutes=20), 3600, {}, hour_kwh=1.2))

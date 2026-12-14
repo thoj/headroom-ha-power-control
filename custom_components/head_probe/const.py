@@ -35,7 +35,34 @@ ENERGY_UNITS: Final = {"Wh": 0.001, "kWh": 1.0}
 
 STORAGE_VERSION: Final = 1
 
+# Two-car session: timeline of charger and meter states.
+# Meter power writes about every 10 s (8,640 a day). Easee entities change far less often
+# once attribute-only changes are dropped, even with the bursts seen on the real home, so
+# 60,000 samples hold well over 24 h. Saved 5 minutes after the first unsaved sample.
+TIMELINE_CAP: Final = 60_000
+TIMELINE_SAVE_DELAY_S: Final = 300
+TIMELINE_ROLES: Final = (
+    "status",
+    "power",
+    "current",
+    "output_limit",
+    "dynamic_limit",
+    "reason_no_current",
+    "phase_mode",
+    "online",
+)
+BURST_WINDOW_S: Final = 10.0  # changes to unavailable this close together form one burst
+MAX_GAP_S: Final = 900.0  # longer gaps between samples are not counted in the circuit summary
+CIRCUIT_RATED_DEFAULT_A: Final = 20.0
+
+# Circuit split test (manual only).
+SPLIT_MIN_A: Final = 6.0
+SPLIT_BOTH_A: Final = 10.0
+SPLIT_HOLD_S: Final = 180.0
+SPLIT_POLL_S: Final = 5.0
+SPLIT_UNUSABLE_ABORT_S: Final = 60.0
+
 CARD_FILE: Final = "headroom-probe-card.js"
 CARD_URL: Final = f"/{DOMAIN}/{CARD_FILE}"
-CARD_VERSION: Final = "0.0.1"
+CARD_VERSION: Final = "0.0.2"
 EVENT_CARD_LOADED: Final = f"{DOMAIN}_card_loaded"

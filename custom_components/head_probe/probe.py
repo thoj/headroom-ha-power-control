@@ -1,7 +1,9 @@
 """Runtime of the Headroom probe: meter, Easee, control-like step, storage and summaries.
 
-Everything the probe learns ends up in summaries(), which feeds the eight diagnostic
-sensors (one per question), the "Log probe report" button and the diagnostics download.
+Everything the probe learns ends up in summaries(), which feeds the diagnostic sensors
+(one per question, plus the circuit summary), the "Log probe report" button and the
+diagnostics download. Every charger (the one picked in setup and each charger subentry) is
+watched, and their states go into a timeline that survives restarts (timeline.py).
 """
 
 from __future__ import annotations
@@ -11,11 +13,13 @@ import logging
 import time
 from collections import Counter, deque
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from functools import partial
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry, ConfigSubentry
-from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import (
     Event,
     EventStateChangedData,
@@ -35,7 +39,9 @@ from homeassistant.helpers.service import async_get_all_descriptions
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
+from .circuit import CircuitAnalysis, SplitTest
 from .const import (
+    CIRCUIT_RATED_DEFAULT_A,
     CONF_BUDGET,
     CONF_CHARGER,
     CONF_HOUR,
@@ -50,6 +56,8 @@ from .const import (
     READBACK_WINDOW_S,
     STEP_INTERVAL,
     STORAGE_VERSION,
+    SUBENTRY_CHARGER,
+    TIMELINE_ROLES,
 )
 from .easee import (
     ALLOWED_SERVICES,
@@ -63,6 +71,7 @@ from .easee import (
     charger_id_of,
     describe_device_entities,
 )
+from .timeline import Timeline
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -82,7 +91,11 @@ QUESTIONS: dict[str, str] = {
     "without slowing Home Assistant?",
     "q8": "Can the integration serve a one-line test card and register it by itself, "
     "so it shows up in the card picker?",
+    "circuit": "With two chargers on one circuit, how is the current split, and does the sum "
+    "stay within the circuit rating?",
 }
+
+MAIN = "main"  # key of the charger picked in setup; subentry chargers use the subentry id
 
 
 class Stats:
@@ -166,6 +179,44 @@ def hour_floor(moment: datetime) -> datetime:
     return dt_util.as_utc(local)
 
 
+@dataclass(eq=False)
+class Charger:
+    """One watched Easee charger: its entities, role guesses and update intervals (Q2)."""
+
+    key: str
+    label: str
+    device_id: str
+    serial: str | None = None
+    device: dict[str, Any] = field(default_factory=dict)
+    roles: dict[str, str] = field(default_factory=dict)
+    entities: list[dict[str, Any]] = field(default_factory=list)
+    intervals: dict[str, Interval] = field(default_factory=dict)
+    unsub: Callable[[], None] | None = None
+
+    def state(self, hass: HomeAssistant, role: str) -> State | None:
+        """Return the state of the entity with this role, if one was found."""
+        entity_id = self.roles.get(role)
+        return hass.states.get(entity_id) if entity_id else None
+
+    def number(self, hass: HomeAssistant, role: str) -> float | None:
+        """Return the state of the entity with this role as a number."""
+        state = self.state(hass, role)
+        return _num(state.state) if state else None
+
+    def missing_roles(self) -> dict[str, str | None]:
+        """Roles with no enabled entity, and the disabled entity that would fit, if any."""
+        disabled = {
+            e["role_guess"]: e["entity_id"]
+            for e in self.entities
+            if e["role_guess"] and e["disabled_by"]
+        }
+        return {
+            role: disabled.get(role)
+            for role in (*TIMELINE_ROLES, "voltage")
+            if role not in self.roles
+        }
+
+
 class Probe:
     """One probe instance per config entry."""
 
@@ -217,22 +268,23 @@ class Probe:
         self._pending_reported: float | None = None
         self.unusable: Counter[str] = Counter()
 
-        # Easee (Q1, Q2).
-        self.charger_id: str | None = None
-        self.device_info: dict[str, Any] = {}
-        self.roles: dict[str, str] = {}
-        self.easee_entities: list[dict[str, Any]] = []
-        self.easee_intervals: dict[str, Interval] = {}
+        # Easee (Q1, Q2): the charger picked in setup (key MAIN) and every charger subentry.
+        self.chargers: dict[str, Charger] = {}
         self.easee_services: dict[str, bool] = {}
         self.limit_fields: list[str] = []
         self.target_style: str | None = None
         # Kept in hass.data so that Q1 and Q2 survive a reload (not a restart).
-        self.calls: deque[dict[str, Any]] = domain_data.setdefault("calls", deque(maxlen=20))
-        self.pending: dict[str, Any] | None = None
+        self.calls: deque[dict[str, Any]] = domain_data.setdefault("calls", deque(maxlen=30))
+        self.pending: dict[str, dict[str, Any]] = {}  # charger key -> open read-back
         self.readbacks: deque[dict[str, Any]] = domain_data.setdefault(
-            "readbacks", deque(maxlen=10)
+            "readbacks", deque(maxlen=30)
         )
         self.last_set: float | None = None
+
+        # Two-car session: timeline, circuit summary and the manual split test.
+        self.timeline = Timeline(hass, entry.entry_id)
+        self.analysis = CircuitAnalysis(self.timeline, self.circuit_rating)
+        self.split = SplitTest(self)
 
         # Step timing (Q7).
         self.step_calc = Stats()
@@ -247,13 +299,22 @@ class Probe:
     # ------------------------------------------------------------------ lifecycle
 
     async def async_start(self) -> None:
-        """Restore state, discover the charger and start listening."""
+        """Restore state, discover the chargers and start listening."""
         await self._async_restore()
-        await self._async_setup_easee()
+        await self.timeline.async_load()
+        self.split.warn_if_interrupted()
+        self.analysis.replay(list(self.timeline.samples))
+        self.timeline.listeners.append(self.analysis.feed)
+        self.timeline.marker("start")
         hass = self.hass
+        self.timeline.register(self.power_entity, None, "meter_power")
+        self._timeline_add(self.power_entity, hass.states.get(self.power_entity), initial=True)
+        await self._async_setup_easee()
+        self.subentry_adders.append(self.add_subentry)
         for entity_id in self.meter_entities:
             self._read_meter(entity_id, hass.states.get(entity_id))
         self._unsubs += [
+            hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, self._on_ha_stop),
             async_track_state_change_event(hass, self.meter_entities, self._on_meter_change),
             async_track_state_report_event(hass, self.meter_entities, self._on_meter_report),
             async_track_time_interval(
@@ -267,16 +328,29 @@ class Probe:
         self.step("start")
 
     async def async_stop(self) -> None:
-        """Stop listening and write the store now (Q6)."""
+        """Abort a split test (restoring both limits), stop listening, write the stores (Q6)."""
+        await self.split.async_stop("unload")
         for unsub in self._unsubs:
             unsub()
         self._unsubs.clear()
+        for charger in self.chargers.values():
+            if charger.unsub:
+                charger.unsub()
+                charger.unsub = None
         if self._lag_handle:
             self._lag_handle.cancel()
         self._advance(dt_util.utcnow())
         self._close_readback()
         self.saved["previous_run"] = {k: v["answer"] for k, v in self.summaries().items()}
+        self.timeline.marker("stop")
+        await self.timeline.async_save()
         await self.store.async_save(self._data())
+
+    async def _on_ha_stop(self, _event: Event) -> None:
+        """Home Assistant does not unload entries when it stops: restore and save here."""
+        await self.split.async_stop("Home Assistant stopping")
+        self.timeline.marker("stop")
+        await self.timeline.async_save()
 
     # ------------------------------------------------------------------ storage (Q6)
 
@@ -362,6 +436,7 @@ class Probe:
         self.meter_changed[entity_id].tick(now)
         self.meter_any[entity_id].tick(now)
         self._read_meter(entity_id, event.data["new_state"])
+        self._timeline_add(entity_id, event.data["new_state"])
         self.step("meter_changed")
 
     @callback
@@ -435,8 +510,9 @@ class Probe:
         headroom_kw = (self.budget - self.projected_kwh) / max(remaining_h, 1 / 60)
         charger_kw = (_scaled(self._role_state("power"), POWER_UNITS) or 0.0) / 1000
         self.would_set_a = int(min(32, max(0, (charger_kw + headroom_kw) * 1000 / (3 * 230))))
-        if self.pending and time.monotonic() - self.pending["t0"] > READBACK_WINDOW_S:
-            self._close_readback()
+        for key, pending in list(self.pending.items()):
+            if time.monotonic() - pending["t0"] > READBACK_WINDOW_S:
+                self._close_readback(key)
         t1 = time.perf_counter()
         for listener in self.fast_listeners:
             listener()
@@ -475,42 +551,137 @@ class Probe:
         descriptions = await async_get_all_descriptions(hass)
         fields = descriptions.get(EASEE_DOMAIN, {}).get(SERVICE_DYNAMIC_LIMIT, {}).get("fields", {})
         self.limit_fields = sorted(fields)
-        if not self.charger_device_id:
+        _LOGGER.info(
+            "Q1 easee services %s, set_charger_dynamic_limit fields %s",
+            self.easee_services,
+            self.limit_fields,
+        )
+        if self.charger_device_id:
+            self._add_charger(MAIN, self.charger_device_id, None)
+        for subentry in self.entry.subentries.values():
+            self.add_subentry(subentry)
+        self._capture_initial_limit()
+
+    @callback
+    def add_subentry(self, subentry: ConfigSubentry) -> None:
+        """Watch a charger subentry. Also called for subentries added at runtime."""
+        if subentry.subentry_type == SUBENTRY_CHARGER:
+            self._add_charger(subentry.subentry_id, subentry.data.get(CONF_CHARGER), subentry.title)
+
+    @callback
+    def _add_charger(self, key: str, device_id: str | None, title: str | None) -> None:
+        hass = self.hass
+        if not device_id:
             return
-        device = dr.async_get(hass).async_get(self.charger_device_id)
-        self.charger_id = charger_id_of(device)
+        if any(c.device_id == device_id for c in self.chargers.values()):
+            _LOGGER.info("Q2 charger %s (%s) is already watched", title or key, device_id)
+            return
+        device = dr.async_get(hass).async_get(device_id)
+        serial = charger_id_of(device)
+        label = (device.name_by_user or device.name) if device else None
+        label = label or title or key
+        if any(c.label == label for c in self.chargers.values()):
+            label = f"{label} ({key[:6]})"
+        roles, entities = describe_device_entities(hass, device_id, serial)
+        charger = Charger(key, label, device_id, serial, roles=roles, entities=entities)
         if device:
-            self.device_info = {
+            charger.device = {
                 "name": device.name_by_user or device.name,
                 "manufacturer": device.manufacturer,
                 "model": device.model,
                 "identifiers": sorted(list(i) for i in device.identifiers),
                 "via_device_id": device.via_device_id,
             }
-        self.roles, self.easee_entities = describe_device_entities(hass, self.charger_device_id)
+        self.chargers[key] = charger
         _LOGGER.info(
-            "Q1 easee services %s, set_charger_dynamic_limit fields %s, device %s, charger_id %s",
-            self.easee_services,
-            self.limit_fields,
-            self.device_info,
-            self.charger_id,
+            "Q2 watching charger %s (%s, charger_id %s), role guesses %s, missing %s",
+            label,
+            key,
+            serial,
+            roles,
+            charger.missing_roles(),
         )
-        _LOGGER.info("Q2 role guesses %s", self.roles)
-        for info in self.easee_entities:
-            _LOGGER.info("Q2 easee entity %s", info)
-        ids = [e["entity_id"] for e in self.easee_entities]
-        if ids:
-            self._unsubs.append(async_track_state_change_event(hass, ids, self._on_easee_change))
-        self._capture_initial_limit()
+        for info in entities:
+            _LOGGER.debug("Q2 easee entity of %s: %s", label, info)
+        for role in TIMELINE_ROLES:
+            if entity_id := roles.get(role):
+                self.timeline.register(entity_id, label, role)
+                self._timeline_add(entity_id, hass.states.get(entity_id), initial=True)
+        if ids := [e["entity_id"] for e in entities]:
+            charger.unsub = async_track_state_change_event(
+                hass, ids, partial(self._on_easee_change, charger)
+            )
+
+    @callback
+    def remove_charger(self, key: str) -> None:
+        """Stop watching a deleted charger subentry. Its timeline samples are kept."""
+        if (charger := self.chargers.pop(key, None)) is None:
+            return
+        if charger.unsub:
+            charger.unsub()
+        self._close_readback(key)
+        self.split.abort(f"charger {charger.label} was removed")
+        _LOGGER.info("Q2 stopped watching charger %s", charger.label)
+
+    def split_pair(self) -> list[Charger]:
+        """The two chargers the split test uses: the one picked in setup, then the first
+        charger subentry."""
+        return list(self.chargers.values())[:2]
+
+    def split_style(self) -> str:
+        """How the split test names a charger: the style Q1 settled on, else device_id."""
+        return self.target_style or "device_id"
+
+    @property
+    def main(self) -> Charger | None:
+        """The charger picked in setup."""
+        return self.chargers.get(MAIN)
+
+    @property
+    def roles(self) -> dict[str, str]:
+        """Role guesses of the charger picked in setup."""
+        return self.main.roles if self.main else {}
+
+    @property
+    def charger_id(self) -> str | None:
+        """Easee serial of the charger picked in setup."""
+        return self.main.serial if self.main else None
+
+    @callback
+    def _timeline_add(self, entity_id: str, state: State | None, *, initial: bool = False) -> None:
+        if initial and state is None:
+            return  # not created yet (Easee still starting); its first change is recorded
+        self.timeline.add(entity_id, state.state if state else None)
+
+    def circuit_rating(self) -> tuple[float, str]:
+        """Return the circuit rating in A from the status attributes, and where it came from."""
+        for charger in self.chargers.values():
+            if (state := charger.state(self.hass, "status")) is None:
+                continue
+            for name, value in state.attributes.items():
+                if name.lower() in ("circuit_ratedcurrent", "circuit_rated_current") and (
+                    rated := _num(value)
+                ):
+                    return rated, f"{state.entity_id} {name}"
+        return CIRCUIT_RATED_DEFAULT_A, "default, not in the status attributes"
+
+    def circuit_ids(self) -> dict[str, Any]:
+        """Return each charger's circuit id from its status attributes, if shown."""
+        ids: dict[str, Any] = {}
+        for charger in self.chargers.values():
+            if (state := charger.state(self.hass, "status")) is None:
+                continue
+            for name, value in state.attributes.items():
+                if name.lower() in ("circuit_id", "circuitid"):
+                    ids[charger.label] = value
+        return ids
 
     def _role_state(self, role: str) -> State | None:
-        entity_id = self.roles.get(role)
-        return self.hass.states.get(entity_id) if entity_id else None
+        return self.main.state(self.hass, role) if self.main else None
 
     def reported_limit(self) -> float | None:
-        """Return the dynamic limit the charger reports, if an entity was found."""
-        state = self._role_state("dynamic_limit")
-        return _num(state.state) if state else None
+        """Return the dynamic limit the charger picked in setup reports, if found."""
+        return self.main.number(self.hass, "dynamic_limit") if self.main else None
 
     @callback
     def _capture_initial_limit(self) -> None:
@@ -525,13 +696,16 @@ class Probe:
         self._schedule_save()
 
     @callback
-    def _on_easee_change(self, event: Event[EventStateChangedData]) -> None:
+    def _on_easee_change(self, charger: Charger, event: Event[EventStateChangedData]) -> None:
         entity_id, new = event.data["entity_id"], event.data["new_state"]
         now = time.monotonic()
-        self.easee_intervals.setdefault(entity_id, Interval()).tick(now)
-        if entity_id == self.roles.get("dynamic_limit"):
+        charger.intervals.setdefault(entity_id, Interval()).tick(now)
+        self._timeline_add(entity_id, new)
+        if charger.key == MAIN and entity_id == charger.roles.get("dynamic_limit"):
             self._capture_initial_limit()
-        pending = self.pending
+        if entity_id == charger.roles.get("status"):
+            self.split.on_status(charger, new)
+        pending = self.pending.get(charger.key)
         if pending is None or new is None:
             return
         delay = round(now - pending["t0"], 2)
@@ -539,7 +713,7 @@ class Probe:
         value = _num(new.state)
         if (
             pending.get("readback_s") is None
-            and entity_id == self.roles.get("dynamic_limit")
+            and entity_id == charger.roles.get("dynamic_limit")
             and value is not None
             and abs(value - pending["value"]) < 0.05
         ):
@@ -548,30 +722,50 @@ class Probe:
             self.step("readback")
 
     @callback
-    def _close_readback(self) -> None:
-        if self.pending:
-            self.readbacks.append(self.pending)
-            _LOGGER.info("Q2 read-back window closed: %s", self.pending)
-            self.pending = None
+    def _close_readback(self, key: str | None = None) -> None:
+        for k in [key] if key else list(self.pending):
+            if (pending := self.pending.pop(k, None)) is not None:
+                self.readbacks.append(pending)
+                _LOGGER.info("Q2 read-back window closed: %s", pending)
 
     async def async_set_limit(
-        self, current: float, styles: Iterable[str] | None = None, *, test_all: bool = False
+        self,
+        current: float,
+        styles: Iterable[str] | None = None,
+        *,
+        test_all: bool = False,
+        charger: Charger | None = None,
+        use_ttl: bool = True,
     ) -> list[dict[str, Any]]:
-        """Send easee.set_charger_dynamic_limit, trying each way of naming the charger."""
-        if not self.charger_device_id:
+        """Send easee.set_charger_dynamic_limit, trying each way of naming the charger.
+
+        Without charger, the charger picked in setup. use_ttl=False never sends a time to
+        live, whatever the options say (the split test).
+        """
+        charger = charger or self.main
+        if charger is None:
             raise HomeAssistantError("No Easee charger was picked in setup")
-        self._capture_initial_limit()
+        is_main = charger.key == MAIN
+        if is_main:
+            self._capture_initial_limit()
         if styles is None:
-            styles = [self.target_style] if self.target_style else list(TARGET_STYLES)
+            if self.target_style:
+                styles = [self.target_style]
+            else:
+                styles = list(TARGET_STYLES) if is_main else ["device_id"]
         results: list[dict[str, Any]] = []
         chosen: str | None = None
         for style in styles:
-            rec: dict[str, Any] = {"at": dt_util.utcnow().isoformat(), "style": style}
+            rec: dict[str, Any] = {
+                "at": dt_util.utcnow().isoformat(),
+                "charger": charger.label,
+                "style": style,
+            }
             mono = time.monotonic()
             try:
-                data, target = build_call(style, self.charger_device_id, self.charger_id)
+                data, target = build_call(style, charger.device_id, charger.serial)
                 data["current"] = current
-                if self.ttl:
+                if self.ttl and use_ttl:
                     data["time_to_live"] = self.ttl
                 rec |= {"data": data, "target": target}
                 t0 = time.perf_counter()
@@ -585,18 +779,26 @@ class Probe:
                 rec |= {"ok": True, "call_ms": round((time.perf_counter() - t0) * 1000, 1)}
                 _LOGGER.info("Q1 call with %s worked: %s", style, rec)
                 chosen = chosen or style
-                self._close_readback()
-                self.pending = {"value": current, "style": style, "t0": mono, "first_change": {}}
+                self._close_readback(charger.key)
+                self.pending[charger.key] = {
+                    "charger": charger.label,
+                    "value": current,
+                    "style": style,
+                    "at": rec["at"],
+                    "t0": mono,
+                    "first_change": {},
+                }
             self.calls.append(rec)
             results.append(rec)
             if chosen and not test_all:
                 break
         if chosen is None:
             raise HomeAssistantError(f"Every way of naming the charger failed: {results}")
-        self.last_set = current
-        if chosen != self.target_style:
-            self.target_style = chosen
-            self._schedule_save()
+        if is_main:
+            self.last_set = current
+            if chosen != self.target_style:
+                self.target_style = chosen
+                self._schedule_save()
         self.step("set_limit")
         return results
 
@@ -627,7 +829,7 @@ class Probe:
     # ------------------------------------------------------------------ summaries
 
     def summaries(self) -> dict[str, dict[str, Any]]:
-        """Return question, short answer and details for each of the eight questions."""
+        """Return question, short answer and details for each question and the circuit."""
         now = time.monotonic()
         if self._summary_cache and now - self._summary_cache[0] < 1.0:
             return self._summary_cache[1]
@@ -640,6 +842,7 @@ class Probe:
             "q6": self._q6(),
             "q7": self._q7(),
             "q8": self._q8(),
+            "circuit": self._circuit(),
         }
         result = {
             key: {"question": QUESTIONS[key], "answer": answer[:255], "details": details}
@@ -652,7 +855,7 @@ class Probe:
         details = {
             "device_id": self.charger_device_id,
             "charger_id": self.charger_id,
-            "device": self.device_info,
+            "device": self.main.device if self.main else {},
             "easee_services_present": self.easee_services,
             "set_charger_dynamic_limit_fields": self.limit_fields,
             "time_to_live_sent": self.ttl or None,
@@ -669,24 +872,53 @@ class Probe:
         return f"Using {self.target_style}. {parts}", details
 
     def _q2(self) -> tuple[str, dict[str, Any]]:
-        intervals = {e: i.stats.as_dict() for e, i in self.easee_intervals.items()}
-        readbacks = [*self.readbacks, *([self.pending] if self.pending else [])]
+        readbacks = [*self.readbacks, *self.pending.values()]
         clean = [{k: v for k, v in r.items() if k != "t0"} for r in readbacks]
-        details = {
-            "roles": self.roles,
-            "update_interval_s": intervals,
+        flapping = self.timeline.flapping()
+        details: dict[str, Any] = {
+            "chargers": {
+                c.label: {
+                    "key": c.key,
+                    "device_id": c.device_id,
+                    "charger_id": c.serial,
+                    "roles": c.roles,
+                    "missing_roles_and_disabled_entity": c.missing_roles(),
+                    "update_interval_s": {e: i.stats.as_dict() for e, i in c.intervals.items()},
+                    "entities": c.entities,
+                }
+                for c in self.chargers.values()
+            },
             "readbacks": clean,
-            "entities": self.easee_entities,
+            "unavailable": {k: v for k, v in flapping.items() if k != "per_entity"},
         }
-        if not self.roles:
+        if not any(c.roles for c in self.chargers.values()):
             return "No Easee entities found (check charger device and disabled entities)", details
         parts = []
-        for role, entity_id in self.roles.items():
-            stats = self.easee_intervals.get(entity_id)
-            parts.append(f"{role}={entity_id} ({stats.stats.short() if stats else 'no updates'})")
-        delays = [r["readback_s"] for r in readbacks if r.get("readback_s") is not None]
-        if delays:
-            parts.append(f"limit read-back {min(delays):.1f}-{max(delays):.1f} s")
+        for c in self.chargers.values():
+            words = []
+            for role in ("status", "power", "current", "dynamic_limit"):
+                entity_id = c.roles.get(role)
+                interval = c.intervals.get(entity_id) if entity_id else None
+                if entity_id is None:
+                    words.append(f"{role} missing")
+                elif interval is None or not interval.stats.count:
+                    words.append(f"{role} no updates")
+                else:
+                    st = interval.stats
+                    words.append(f"{role} {st.total / st.count:.0f}s/{st.max:.0f}s")
+            delays = [
+                r["readback_s"]
+                for r in readbacks
+                if r.get("readback_s") is not None and r.get("charger", c.label) == c.label
+            ]
+            if delays:
+                words.append(f"read-back {min(delays):.1f}-{max(delays):.1f} s")
+            parts.append(f"{c.label}: {', '.join(words)}")
+        parts.append(
+            f"unavailable {flapping['total']}x in {flapping['bursts']} bursts"
+            if flapping["total"]
+            else "never unavailable"
+        )
         return "; ".join(parts), details
 
     def _q3(self) -> tuple[str, dict[str, Any]]:
@@ -791,6 +1023,22 @@ class Probe:
             f"{details['card_loads']} times. Check the card picker by hand",
             details,
         )
+
+    def _circuit(self) -> tuple[str, dict[str, Any]]:
+        details = {
+            "chargers": [c.label for c in self.chargers.values()],
+            "circuit_ids": self.circuit_ids(),
+            "circuit_rating": self.circuit_rating(),
+            **self.analysis.as_dict(),
+            "split_test": self.split.details(),
+        }
+        if len(self.chargers) < 2:
+            text = f"{len(self.chargers)} charger watched; add the second as a charger subentry"
+        else:
+            text = self.analysis.answer()
+        if split := self.split.short():
+            text = f"{split}; {text}"
+        return text, details
 
     def report(self) -> str:
         """Return a markdown report of all answers."""

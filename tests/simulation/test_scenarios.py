@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from custom_components.headroom.core import PauseCharger
 from simulator.runner import RunResult, run_scenario
 from simulator.scenario import load_scenario
 
@@ -74,3 +75,8 @@ def test_N6_runs_with_four_chargers() -> None:
     )
     result = run_scenario(scenario, OUTPUT)
     assert result.ok, result.failures
+
+
+def test_M3_M6_late_hour_reset_causes_no_pause() -> None:
+    result = _run("late_hour_reset")
+    assert not any(isinstance(s.command, PauseCharger) for s in result.recorder.sent)

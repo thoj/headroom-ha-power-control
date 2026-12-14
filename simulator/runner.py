@@ -273,6 +273,7 @@ def check_expectations(world: _World, recorder: Recorder, figures: Figures) -> l
         "reduction_within_s",
         "restored_after_peak",
         "no_increase_in_last_minutes",
+        "max_pauses",
     }
     for key in set(expect) - known:
         failures.append(f"unknown expectation {key!r}")
@@ -303,6 +304,10 @@ def check_expectations(world: _World, recorder: Recorder, figures: Figures) -> l
         failures += _check_reduction(world, recorder, float(expect["reduction_within_s"]))
     if expect.get("restored_after_peak"):
         failures += _check_restored(world, recorder)
+    if "max_pauses" in expect:
+        pauses = [s for s in recorder.sent if isinstance(s.command, PauseCharger)]
+        if len(pauses) > int(expect["max_pauses"]):
+            failures += [f"{s.time}: unexpected pause: {s.command.reason}" for s in pauses]
     if "no_increase_in_last_minutes" in expect:
         failures += _check_tail(world, recorder, float(expect["no_increase_in_last_minutes"]))
     return failures

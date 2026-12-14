@@ -27,7 +27,7 @@ The real charger and Home Assistant are both probed before the addon is designed
 
 - [ ] Write the probe script. It calls the Easee actions through the Home Assistant API and logs what the charger reports.
 - [ ] Run the charger probes listed in the Testing tab: time to live unit, fallback to the offline limit, charger limit expiry, reboot and unplug, 6 A on 3 phases, phase switching with phase 3 at 0 A, read-back delay and update rate.
-- [ ] Note which amsleser.no values exist as entities on the installed reader.
+- [x] Note which amsleser.no values exist as entities on the installed reader. Recorded under open questions in the requirements.
 - [ ] Note the grid company's tariff steps and peak rule.
 - [ ] Export one winter month of import power history for replay.
 

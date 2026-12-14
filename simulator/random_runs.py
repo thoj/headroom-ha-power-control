@@ -74,7 +74,8 @@ def generate(seed: int) -> Scenario:
         meter=MeterSpec(
             interval_s=rng.choice([2.0, 5.0, 10.0]),
             hour_import=rng.random() < 0.5,
-            clock_offset_s=rng.uniform(-5, 5),
+            # The real reader resets about 42 s late; cover up to 90 s late.
+            clock_offset_s=rng.uniform(-90, 5),
         ),
         chargers=tuple(chargers),
         events=tuple(events),
