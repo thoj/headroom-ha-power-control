@@ -29,6 +29,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     entry.runtime_data = runtime
     await runtime.async_start()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    from .card import async_register_card  # noqa: PLC0415
+
+    await async_register_card(hass)
     # Options and items (subentries) changed: load again with the new settings.
     entry.async_on_unload(entry.add_update_listener(_async_reload))
     return True
@@ -48,6 +51,9 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     from .runtime import STORE_VERSION, store_key  # noqa: PLC0415
 
     await Store[dict[str, object]](hass, STORE_VERSION, store_key(entry.entry_id)).async_remove()
+    from .card import async_unregister_card  # noqa: PLC0415
+
+    await async_unregister_card(hass)
 
 
 async def _async_reload(hass: HomeAssistant, entry: ConfigEntry) -> None:

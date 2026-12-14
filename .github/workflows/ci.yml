@@ -44,6 +44,16 @@ jobs:
       - name: Home Assistant test framework (level 3)
         run: pytest -p no:sugar tests/homeassistant
 
+  card:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Status card (level 3, JavaScript)
+        run: node --test tests/card/*.test.mjs
+
   hassfest:
     runs-on: ubuntu-latest
     steps:

@@ -32,6 +32,7 @@ files = ["custom_components/headroom/core", "custom_components/headroom/easee.py
 module = [
     "custom_components.headroom.actions",
     "custom_components.headroom.binary_sensor",
+    "custom_components.headroom.card",
     "custom_components.headroom.config_flow",
     "custom_components.headroom.devices",
     "custom_components.headroom.diagnostics",

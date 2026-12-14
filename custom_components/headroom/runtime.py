@@ -20,6 +20,7 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
@@ -191,6 +192,14 @@ class HeadroomRuntime:
             self.config = self._with_circuits()
             self.store.async_delay_save(self._data, SAVE_DELAY_S)
         await self.async_step()
+
+    def car_device_id(self, charger_id: str) -> str | None:
+        """The device of the charger's linked car, so the card can show the car's figures."""
+        car_id = next((c.car_id for c in self.config.chargers if c.id == charger_id), None)
+        if car_id is None:
+            return None
+        device = dr.async_get(self.hass).async_get_device(identifiers={(DOMAIN, car_id)})
+        return None if device is None else device.id
 
     @property
     def status_word(self) -> str:
