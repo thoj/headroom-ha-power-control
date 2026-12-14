@@ -69,6 +69,8 @@ Version 1 starts with these scenarios. The last column names the requirements ea
 | Thermostat turned down | Target drops by the set degrees, returns exactly, and the room floor is kept | T2, T3, T7 |
 | Switchable charger | Drops to 1 phase before it is paused, returns after 5 minutes of room, changes at most once per 10 minutes | C8, C9, C10 |
 | Month climbs a tariff step | Budget rises only after the step is reached and resets at month start | B5, B8, B10 |
+| Spike early in the month | One uncontrolled peak with fewer than three days of data leaves the budget static | B7, B8 |
+| Reader gives the month values | Installed partway through the month, the budget comes from the reader's threshold and peaks, capped to keep the step | B6 |
 | Meter goes silent | Safe mode starts within 60 seconds | M5, K6 |
 | Addon stops | Circuit falls to the offline limit when the time to live runs out | U6, U7 |
 | Charger reboots, cable plugged in | Limits are sent again | U9 |
@@ -84,7 +86,7 @@ Version 1 starts with these scenarios. The last column names the requirements ea
 
 These rules are checked at every tick of every run, whatever the scenario. A run fails at the first broken rule and reports the time and the full state.
 
-- No hour ends over budget while a charger was still above its minimum or a sheddable load was still on.
+- No hour ends over budget while a charger was still above its minimum or a sheddable load was still on. In dynamic mode the budget is worked out apart from the control logic, from what the house really imported, so the month never climbs a step the addon could have avoided.
 - No charger limit is below the charger's minimum or above its maximum.
 - No charger is updated sooner than the minimum interval, except for a budget reduction.
 - No update repeats the value the charger already reports, except a time to live renewal.

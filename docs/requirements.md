@@ -52,14 +52,16 @@ The hour budget is a fixed kWh value by default. In dynamic mode it rises to the
 - **B2 (must)** Static mode is the default. The user sets one hour budget, and it can be changed at any time through an entity.
 - **B3 (must)** A safety margin, default 0.3 kWh, is subtracted from the budget before any comparison.
 - **B4 (must)** The tariff steps are a list of upper limits the user can edit. The default list is 2, 5, 10, 15, 20 and 25 kWh.
-- **B5 (must)** In dynamic mode the effective budget is the upper limit of the month's current step, and never lower than the static budget.
-- **B6 (must)** The month's current step comes from the threshold entity when one is picked. Otherwise the addon works it out from its own stored hourly totals.
-- **B7 (must)** The addon's own calculation uses the average of the three highest hours on three different days in the month. This matches how Norwegian grid companies set the charge ([ad-ElectricalManagement README](https://github.com/Pythm/ad-ElectricalManagement)).
-- **B8 (must)** The addon never goes over the static budget on purpose to reach a higher step. The budget rises only after the month is already in that step.
+- **B5 (must)** In dynamic mode the effective budget is the upper limit of the month's current step, capped so that an hour at the budget cannot lift the three-peak average out of that step: at most three times the limit minus the two highest peaks on other days. It is never lower than the static budget.
+- **B6 (must)** The month's current step comes from the threshold entity when one is picked, and the peaks from the reader's three month peak entities when they are picked. Otherwise the addon works both out from its own stored hourly totals. The reader's month values are ignored in the first hour of a month, since they may lag the new month as the hour counter lags the hour.
+- **B7 (must)** The addon's own calculation uses the average of the three highest hours on three different days in the month. This matches how Norwegian grid companies set the charge ([ad-ElectricalManagement README](https://github.com/Pythm/ad-ElectricalManagement)). Days with no data yet count as zero, so the average is the lowest the month's final average can be.
+- **B8 (must)** The addon never goes over the static budget on purpose to reach a higher step. The budget rises only after the month is already in that step. When the addon has not seen every hour of the month and has no peak entities, it stays at the static budget, since a peak may be missing.
 - **B9 (should)** The user can set a ceiling that the dynamic budget never passes.
 - **B10 (must)** At the start of a new month the effective budget returns to the static budget.
 
-Example: the static budget is 5 kWh. A cold week pushes the month's three-peak average to 6.1 kWh, which is the 5–10 step. From then on the effective budget is 10 kWh until the month ends.
+Example: the static budget is 5 kWh. A cold week pushes the month's three-peak average to 6.1 kWh, which is the 5–10 step. From then on the effective budget is up to 10 kWh until the month ends.
+
+Example of the cap: the day peaks so far are 15, 3 and 3 kWh, an average of 7 and the 5–10 step. Today may reach 3 × 10 − 15 − 3 = 12 kWh, so the full 10 kWh applies. After a 10 kWh day the next may reach only 3 × 10 − 15 − 10 = 5 kWh, and the month's average ends at 10, still in its step. On the real home (peaks 15.64, 15.55 and 13.50 kWh, threshold 15) the budget is 45 − 15.64 − 15.55 = 13.81 kWh, not 15.
 
 ## Chargers
 
@@ -257,6 +259,7 @@ All setup happens in the Home Assistant UI, and every input the addon needs is a
 | Import power entity | Sensor in W or kW | Required |
 | Hour import entity | Sensor in kWh, or none | None |
 | Month threshold entity | Sensor in kWh, or none | None |
+| Month peak entities | Up to three sensors in kWh, or none | None |
 | Budget mode | Static or dynamic | Static |
 | Hour budget | kWh | Required |
 | Safety margin | kWh | 0.3 |
@@ -344,6 +347,11 @@ Version 1 leaves these out to stay simple:
 - [ ] Should the hour budget have a default value, or must the user always enter one?
 - [x] Is turning a thermostat down by a number of degrees enough, or is a fixed setback temperature also needed?
   - **Decided (2026-12-14):** both. Each thermostat turns down by a number of degrees, or to a fixed setback temperature when one is set (T2).
+- [x] Should the dynamic budget be the full upper limit of the step, even when an hour at that limit would lift the month into the next step?
+  - **Decided (2026-12-14):** no. The budget is capped at three times the limit minus the two highest peaks on other days (B5).
+- [x] How does the three-peak average count days early in the month, before there are three?
+  - **Decided (2026-12-14):** missing days count as zero (B7).
+- [ ] Does the reader's tariff threshold and month peaks reset at the start of a month, and how late? The addon ignores them for the first hour of a month; the probe can record the change on 1 January.
 - [x] Should heat pumps be registered as thermostats, given how slowly they react to a lower target?
   - **Decided (2026-12-14):** they may be registered, and the setup flow warns that a heat pump reacts too slowly to help much within the hour.
 

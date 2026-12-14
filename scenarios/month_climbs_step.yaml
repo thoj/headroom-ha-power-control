@@ -1,0 +1,22 @@
+# Dynamic budget across the end of a month. Earlier this month three cold days put the
+# three-peak average at 6.1 kWh: the 5 to 10 step. The budget is 10 kWh, so the car
+# charges harder, but the month's average never passes 10. At midnight on 1 February the
+# budget falls back to the static 5 kWh. Covers B5, B8 and B10.
+name: month climbs a tariff step
+start: "2026-01-30T16:00:00"
+end: "2026-02-01T04:00:00"
+hour_budget_kwh: 5
+dynamic: true
+house_base_w: 4500
+month_history: {"2026-01-03": 6.5, "2026-01-10": 6.2, "2026-01-20": 5.6}
+chargers:
+  - name: garage
+    car: {capacity_kwh: 200, charge: 10, target: 100}
+expect:
+  hours_over_budget: 0
+  highest_hour_at_least: 9.5
+  budget_reached: 10
+  budget_at:
+    - {at: "2026-01-30T18:00", kwh: 10}
+    - {at: "2026-02-01T01:00", kwh: 5}
+  month_average_at_most: {"2026-01": 10}

@@ -24,6 +24,8 @@ class SimMeter:
     clock_offset: timedelta = timedelta(0)
     silent_from: datetime | None = None
     hour_kwh: float = 0.0
+    month_threshold_kwh: float | None = None  # Set by the runner when the reader gives it.
+    month_peaks_kwh: tuple[float, ...] | None = None
     _hour_start: datetime | None = None
     _last: MeterReading | None = None
     _last_report_at: datetime | None = field(default=None, repr=False)
@@ -59,6 +61,8 @@ class SimMeter:
             power_w=power_w,
             updated_at=now,
             hour_import_kwh=round(self.hour_kwh, 4) if self.has_hour_import else None,
+            month_threshold_kwh=self.month_threshold_kwh,
+            month_peaks_kwh=self.month_peaks_kwh,
         )
 
     def read(self) -> MeterReading | None:

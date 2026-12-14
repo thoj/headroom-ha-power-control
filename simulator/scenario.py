@@ -101,6 +101,7 @@ class MeterSpec:
     hour_import: bool = True
     clock_offset_s: float = 0.0
     silent_from: datetime | None = None
+    month_values: bool = False  # Reports the month's threshold and three peaks (B6).
 
 
 @dataclass(frozen=True)
@@ -121,6 +122,11 @@ class Scenario:
     loads: tuple[LoadSpec, ...] = ()
     thermostats: tuple[ThermostatSpec, ...] = ()
     shed_after_pause: bool = False
+    dynamic: bool = False
+    tariff_steps: tuple[float, ...] = (2.0, 5.0, 10.0, 15.0, 20.0, 25.0)
+    ceiling_kwh: float | None = None
+    month_history: tuple[tuple[str, float], ...] = ()  # Day peaks before the start.
+    addon_saw_month: bool = True  # The addon's stored state already holds the history.
     restart_at: datetime | None = None
     restart_gap_s: float = 0.0
     events: tuple[EventSpec, ...] = ()
@@ -256,6 +262,7 @@ def scenario_from_dict(data: dict[str, Any]) -> Scenario:
             if "silent_from" in meter_data
             else None
         ),
+        month_values=bool(meter_data.get("month_values", False)),
     )
     return Scenario(
         name=str(data["name"]),
@@ -280,6 +287,13 @@ def scenario_from_dict(data: dict[str, Any]) -> Scenario:
             for i, d in enumerate(data.get("thermostats", []))
         ),
         shed_after_pause=bool(data.get("shed_after_pause", False)),
+        dynamic=bool(data.get("dynamic", False)),
+        tariff_steps=tuple(float(x) for x in data.get("tariff_steps", [2, 5, 10, 15, 20, 25])),
+        ceiling_kwh=float(data["ceiling_kwh"]) if "ceiling_kwh" in data else None,
+        month_history=tuple(
+            (str(day), float(kwh)) for day, kwh in dict(data.get("month_history", {})).items()
+        ),
+        addon_saw_month=bool(data.get("addon_saw_month", True)),
         restart_at=resolve_time(data["restart_at"], start, tz) if "restart_at" in data else None,
         restart_gap_s=float(data.get("restart_gap_s", 0)),
         events=tuple(events),

@@ -43,6 +43,11 @@ class RuleChecker:
     _over_with_room: timedelta = timedelta(0)  # Beyond the reaction allowance of each stretch.
     _over_total: timedelta = timedelta(0)  # All of it, to catch many short stretches.
     _over_streak: timedelta = timedelta(0)
+    budget_kwh: float = 0.0  # The true budget of this window, set as it starts (B5, B8).
+
+    def __post_init__(self) -> None:
+        self.budget_kwh = self.config.budget.hour_budget_kwh
+
     _cold_since: dict[str, datetime] = field(default_factory=dict)
     _unavailable_at: dict[str, datetime] = field(default_factory=dict)
     _stopped_at: datetime | None = None
@@ -108,7 +113,7 @@ class RuleChecker:
             for cid, current in charger_currents.items()
         )
         room = above_min or sheddable_on
-        if true_projected_kwh > self.config.budget.hour_budget_kwh and room:
+        if true_projected_kwh > self.budget_kwh and room:
             # Each step reacts to the meter it saw, so every jump in house load leaves one
             # stretch of a tick or two over; only a stretch longer than that is a fault.
             self._over_streak += self.tick
@@ -175,7 +180,7 @@ class RuleChecker:
         """No hour ends over budget while a charger was above its minimum or a load still on."""
         over_with_room, over_total = self._over_with_room, self._over_total
         self._over_with_room = self._over_total = timedelta(0)
-        budget = self.config.budget.hour_budget_kwh
+        budget = self.budget_kwh
         too_long = over_with_room > timedelta(0) or over_total > MANY_SHORT_STRETCHES
         if total_kwh > budget + 1e-6 and too_long:
             raise RuleViolationError(

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
-from datetime import datetime, time, timedelta
+from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +40,7 @@ from .easee import ForbiddenActionError, SimEaseeCharger
 from .house import HouseLoad, LoadEvent
 from .loads import SimSwitch, SimThermostat
 from .meter import SimMeter
+from .month import TrueMonth
 from .recorder import ChargerRow, Figures, Recorder, SentCommand, TickRow
 from .rules import REACTION_ALLOWANCE, RuleChecker, RuleViolationError
 from .scenario import Scenario, resolve_time
@@ -81,6 +82,9 @@ def build_config(scenario: Scenario) -> ControlConfig:
     return ControlConfig(
         budget=BudgetConfig(
             hour_budget_kwh=scenario.hour_budget_kwh,
+            dynamic=scenario.dynamic,
+            tariff_steps_kwh=scenario.tariff_steps,
+            ceiling_kwh=scenario.ceiling_kwh,
             safety_margin_kwh=scenario.safety_margin_kwh,
             window=scenario.window,
         ),
@@ -247,11 +251,27 @@ def _share_circuits(world: _World) -> None:
 def _simulate(world: _World, recorder: Recorder) -> None:
     config, tick = world.config, world.scenario.tick
     checker = RuleChecker(config, tick)
+    scenario = world.scenario
     state = ControlState()
+    month = TrueMonth(
+        scenario.tz,
+        scenario.hour_budget_kwh,
+        scenario.dynamic,
+        scenario.tariff_steps,
+        scenario.ceiling_kwh,
+        dict(scenario.month_history),
+    )
+    if scenario.month_history and scenario.addon_saw_month:
+        start_local = scenario.start.astimezone(scenario.tz)
+        state = ControlState(  # As if the addon had run all month (B7, N3).
+            day_peaks=tuple(sorted(scenario.month_history)),
+            month_key=start_local.strftime("%Y-%m"),
+            month_complete=True,
+            last_step_at=scenario.start.astimezone(UTC) - tick,
+        )
     window: datetime | None = None
     window_kwh = 0.0
     result = None
-    scenario = world.scenario
 
     for now in world.clock.ticks():
         local = world.clock.local(now)
@@ -268,7 +288,15 @@ def _simulate(world: _World, recorder: Recorder) -> None:
             if window is not None:
                 recorder.window_totals[window] = window_kwh
                 checker.window_ended(window, window_kwh)
+                month.add_window(window, window_kwh)
+                key = window.astimezone(scenario.tz).strftime("%Y-%m")
+                recorder.month_averages[key] = month.average(window)
             window, window_kwh = this_window, 0.0
+            checker.budget_kwh = month.budget(local)
+            recorder.window_budgets[window] = checker.budget_kwh
+            if scenario.meter.month_values:  # The reader's month values, after each hour.
+                world.meter.month_threshold_kwh = month.threshold(local)
+                world.meter.month_peaks_kwh = tuple(month.peaks(local))
 
         for switch in world.switches.values():
             switch.person(now, tick)
@@ -387,6 +415,7 @@ def _simulate(world: _World, recorder: Recorder) -> None:
                     for cid, c in world.chargers.items()
                 },
                 commands=tuple(c.reason for c in commands),
+                budget_kwh=result.status.budget_kwh,
                 views={
                     **{k: v.state for k, v in result.status.loads.items()},
                     **{k: v.state for k, v in result.status.thermostats.items()},
@@ -428,6 +457,9 @@ def _simulate(world: _World, recorder: Recorder) -> None:
         recorder.window_totals[window] = window_kwh
         if world.scenario.end >= window + config.budget.window:
             checker.window_ended(window, window_kwh)
+            month.add_window(window, window_kwh)
+            key = window.astimezone(scenario.tz).strftime("%Y-%m")
+            recorder.month_averages[key] = month.average(window)
 
 
 def _apply_shedding(
@@ -510,6 +542,10 @@ def check_expectations(world: _World, recorder: Recorder, figures: Figures) -> l
         "pause_before_shed",
         "nothing_off_at_end",
         "min_sheds",
+        "month_average_at_most",
+        "budget_at",
+        "budget_reached",
+        "highest_hour_at_least",
     }
     for key in set(expect) - known:
         failures.append(f"unknown expectation {key!r}")
@@ -622,6 +658,25 @@ def check_expectations(world: _World, recorder: Recorder, figures: Figures) -> l
             for tid, room in world.rooms.items()
             if room.down_by_addon_since is not None
         ]
+    for key, most in dict(expect.get("month_average_at_most", {})).items():
+        average = recorder.month_averages.get(str(key), 0.0)
+        if average > float(most) + 1e-6:
+            failures.append(f"{key}: three-peak average {average:.3f} kWh, above {most}")
+    for spec in expect.get("budget_at", []):
+        at = resolve_time(spec["at"], world.scenario.start, world.scenario.tz)
+        row = next((r for r in recorder.rows if r.time >= at), None)
+        if row is None or abs(row.budget_kwh - float(spec["kwh"])) > 0.01:
+            seen = None if row is None else round(row.budget_kwh, 3)
+            failures.append(f"budget at {spec['at']} was {seen} kWh, not {spec['kwh']}")
+    if figures.highest_hour_kwh < float(expect.get("highest_hour_at_least", 0)) - 1e-6:
+        failures.append(
+            f"highest hour {figures.highest_hour_kwh:.3f} kWh, below "
+            f"{expect['highest_hour_at_least']}: the budget was not used"
+        )
+    if "budget_reached" in expect:
+        top = max((r.budget_kwh for r in recorder.rows), default=0.0)
+        if top < float(expect["budget_reached"]) - 0.01:
+            failures.append(f"budget never reached {expect['budget_reached']} kWh: top {top:.2f}")
     for name in expect.get("car_full", []):
         car = world.cars[slug(name)]
         if not car.full:

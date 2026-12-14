@@ -1,0 +1,23 @@
+# Installed partway through the month, so the addon has no hourly totals of its own. The
+# reader reports the month's threshold and its three peaks, as the real home's amsleser.no
+# reader did on 14 December: 15.64, 13.50 and 15.55 kWh against a threshold of 15. The
+# budget becomes 45 - 15.64 - 15.55 = 13.81 kWh, not the full 15, so a day at the budget
+# keeps the month in its step. Covers B6.
+name: reader gives the month values
+start: "2026-12-14T16:00:00"
+end: "2026-12-15T08:00:00"
+hour_budget_kwh: 10
+dynamic: true
+house_base_w: 9000
+addon_saw_month: false
+meter: {month_values: true}
+month_history: {"2026-12-02": 15.64, "2026-12-08": 13.50, "2026-12-11": 15.55}
+chargers:
+  - name: garage
+    car: {capacity_kwh: 200, charge: 10, target: 100}
+expect:
+  hours_over_budget: 0
+  highest_hour_at_least: 13.3
+  budget_at:
+    - {at: "2026-12-14T18:00", kwh: 13.81}
+  month_average_at_most: {"2026-12": 15}

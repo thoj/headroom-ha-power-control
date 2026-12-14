@@ -48,8 +48,14 @@ STEP_SCOPE: dict[int, set[str]] = {
         "N5",
     },
     # Step 2 grows part by part (docs/Implementation.md): part 1 several chargers and cars,
-    # part 2 loads and thermostats in one shed order.
+    # part 2 loads and thermostats in one shed order, part 3 the dynamic budget.
     2: {
+        "B4",
+        "B5",
+        "B6",
+        "B7",
+        "B8",
+        "B10",
         "L1",
         "L2",
         "L3",

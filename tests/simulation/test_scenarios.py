@@ -156,3 +156,19 @@ def test_K9_charger_paused_before_load_shed() -> None:
 
 def test_N3_L8_T10_restart_in_the_middle_of_an_hour() -> None:
     _run("restart_mid_hour")
+
+
+def test_B5_B8_B10_month_climbs_a_tariff_step() -> None:
+    result = _run("month_climbs_step")
+    assert result.recorder.month_averages["2026-01"] <= 10.0
+    assert result.figures.highest_hour_kwh > 9.0  # The raised budget was used.
+
+
+def test_B7_B8_spike_early_in_the_month_keeps_the_static_budget() -> None:
+    result = _run("spike_early_in_month")
+    assert max(row.budget_kwh for row in result.recorder.rows) == 5.0
+
+
+def test_B6_reader_month_values_after_installing_mid_month() -> None:
+    result = _run("reader_month_values")
+    assert max(row.budget_kwh for row in result.recorder.rows) == pytest.approx(13.81)

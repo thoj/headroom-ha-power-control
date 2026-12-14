@@ -36,6 +36,8 @@ def generate(seed: int) -> Scenario:
     rng = random.Random(seed)
     tz = ZoneInfo(DEFAULT_TIMEZONE)
     day = date(2026, 1, 1) + timedelta(days=rng.randrange(365))
+    if rng.random() < 0.15:  # The last day of its month, so the run crosses into the next.
+        day = (day.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
     start = datetime(day.year, day.month, day.day, 16, 0, tzinfo=tz)
     end = start + timedelta(hours=16)
 
@@ -135,18 +137,30 @@ def generate(seed: int) -> Scenario:
         for i in range(rng.choice([0, 0, 1, 2]))
     )
 
+    dynamic = rng.random() < 0.35
+    history = tuple(
+        (date(day.year, day.month, d).isoformat(), round(rng.uniform(2, 14), 2))
+        for d in sorted(rng.sample(range(1, day.day), min(day.day - 1, rng.randint(0, 4))))
+    )
+    budget = rng.choice([4.0, 5.0, 6.0, 8.0, 10.0])
+
     return Scenario(
         name=f"random seed {seed}",
         start=start,
         end=end,
         tz=tz,
-        hour_budget_kwh=rng.choice([4.0, 5.0, 6.0, 8.0, 10.0]),
+        hour_budget_kwh=budget,
+        dynamic=dynamic,
+        ceiling_kwh=budget + rng.choice([2.0, 5.0]) if rng.random() < 0.2 else None,
+        month_history=history if dynamic else (),
+        addon_saw_month=rng.random() < 0.7,
         house_base_w=rng.uniform(300, 2500),
         meter=MeterSpec(
             interval_s=rng.choice([2.0, 5.0, 10.0]),
             hour_import=rng.random() < 0.5,
             # The real reader resets about 42 s late; cover up to 90 s late.
             clock_offset_s=rng.uniform(-90, 5),
+            month_values=dynamic and rng.random() < 0.4,
         ),
         chargers=tuple(chargers),
         circuits=circuits,

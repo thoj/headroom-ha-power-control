@@ -12,6 +12,8 @@ CYCLE = timedelta(seconds=10)
 
 # B3: safety margin subtracted from the budget before any comparison.
 DEFAULT_SAFETY_MARGIN_KWH = 0.3
+# B4: upper limits of the grid company's tariff steps, in kWh per hour.
+DEFAULT_TARIFF_STEPS_KWH = (2.0, 5.0, 10.0, 15.0, 20.0, 25.0)
 
 # M5: the meter counts as lost after this long without a new power value.
 METER_TIMEOUT = timedelta(seconds=60)

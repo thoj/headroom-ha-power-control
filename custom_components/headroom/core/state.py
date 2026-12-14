@@ -176,6 +176,12 @@ class ControlState:
     cars: dict[str, CarState] = field(default_factory=dict)
     shed: dict[str, ShedState] = field(default_factory=dict)
     nothing_left_window: datetime | None = None
+    # B7: this month's day peaks by local ISO date, and the clock hour being added up.
+    day_peaks: tuple[tuple[str, float], ...] = ()
+    peak_hour_start: str | None = None
+    peak_hour_kwh: float = 0.0
+    month_key: str | None = None
+    month_complete: bool = False  # The controller has seen every hour of this month.
 
     def copy(self) -> ControlState:
         """A copy safe to change without touching this one. Cheap: tuples are shared."""
@@ -217,6 +223,11 @@ class ControlState:
             "cars": {k: v.to_dict() for k, v in self.cars.items()},
             "shed": {k: v.to_dict() for k, v in self.shed.items()},
             "nothing_left_window": _iso(self.nothing_left_window),
+            "day_peaks": [[day, kwh] for day, kwh in self.day_peaks],
+            "peak_hour_start": self.peak_hour_start,
+            "peak_hour_kwh": self.peak_hour_kwh,
+            "month_key": self.month_key,
+            "month_complete": self.month_complete,
         }
 
     @classmethod
@@ -242,4 +253,9 @@ class ControlState:
             cars={k: CarState.from_dict(v) for k, v in data.get("cars", {}).items()},
             shed={k: ShedState.from_dict(v) for k, v in data.get("shed", {}).items()},
             nothing_left_window=_dt(data.get("nothing_left_window")),
+            day_peaks=tuple((str(day), float(kwh)) for day, kwh in data.get("day_peaks", [])),
+            peak_hour_start=data.get("peak_hour_start"),
+            peak_hour_kwh=float(data.get("peak_hour_kwh", 0.0)),
+            month_key=data.get("month_key"),
+            month_complete=bool(data.get("month_complete", False)),
         )

@@ -1,0 +1,23 @@
+# A 9 kWh hour on the first day of the month, from house load the addon cannot reduce.
+# With two days still missing the three-peak average is about 3 kWh, inside the static
+# budget's step, so the budget stays at 5 kWh and the car is never let past it. Covers B7
+# with fewer than three days, and B8.
+name: spike early in the month
+start: "2026-02-01T00:00:00"
+end: "2026-02-02T08:00:00"
+hour_budget_kwh: 5
+dynamic: true
+house_base_w: 1000
+chargers:
+  - name: garage
+    car: {capacity_kwh: 200, charge: 10, target: 100}
+events:
+  - at: "2026-02-01T18:00"
+    house_load_w: 9000
+    for_minutes: 60
+expect:
+  hours_over_budget: 1
+  budget_at:
+    - {at: "2026-02-01T20:00", kwh: 5}
+    - {at: "2026-02-02T02:00", kwh: 5}
+  month_average_at_most: {"2026-02": 5}

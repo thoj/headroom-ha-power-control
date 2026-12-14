@@ -33,6 +33,7 @@ class TickRow:
     commands: tuple[str, ...]
     items: dict[str, str] = field(default_factory=dict)
     views: dict[str, str] = field(default_factory=dict)
+    budget_kwh: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -60,6 +61,8 @@ class Figures:
 class Recorder:
     rows: list[TickRow] = field(default_factory=list)
     window_totals: dict[datetime, float] = field(default_factory=dict)
+    window_budgets: dict[datetime, float] = field(default_factory=dict)
+    month_averages: dict[str, float] = field(default_factory=dict)
     sent: list[SentCommand] = field(default_factory=list)
     energy_to_car_kwh: dict[str, float] = field(default_factory=dict)
     updates_per_charger: dict[str, int] = field(default_factory=dict)
@@ -71,7 +74,11 @@ class Recorder:
         totals = list(self.window_totals.values())
         return Figures(
             highest_hour_kwh=max(totals, default=0.0),
-            hours_over_budget=sum(1 for t in totals if t > budget_kwh + 1e-6),
+            hours_over_budget=sum(
+                1
+                for w, t in self.window_totals.items()
+                if t > self.window_budgets.get(w, budget_kwh) + 1e-6
+            ),
             energy_to_car_kwh=dict(self.energy_to_car_kwh),
             deadlines_met=dict(deadlines_met),
             updates_per_charger=dict(self.updates_per_charger),
@@ -92,6 +99,7 @@ class Recorder:
                 "projected_kwh",
                 "headroom_kwh",
                 "safe_mode",
+                "budget_kwh",
             ]
             for cid in charger_ids:
                 header += [
@@ -112,6 +120,7 @@ class Recorder:
                     round(row.projected_kwh, 4),
                     round(row.headroom_kwh, 4),
                     row.safe_mode,
+                    round(row.budget_kwh, 3),
                 ]
                 for cid in charger_ids:
                     c = row.chargers.get(cid)

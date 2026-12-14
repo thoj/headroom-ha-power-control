@@ -10,6 +10,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta
 from enum import StrEnum
+from itertools import pairwise
 
 from .const import (
     DEFAULT_ASSUMED_SOC_PCT,
@@ -25,6 +26,7 @@ from .const import (
     DEFAULT_READY_BY,
     DEFAULT_SAFETY_MARGIN_KWH,
     DEFAULT_TARGET_SOC_PCT,
+    DEFAULT_TARIFF_STEPS_KWH,
     DEFAULT_TURN_DOWN_C,
     DEFAULT_WINDOW,
     INCREASE_HOLD,
@@ -77,15 +79,27 @@ class DeadlineStatus(StrEnum):
 
 @dataclass(frozen=True)
 class BudgetConfig:
-    """Hour budget settings (B1 to B3)."""
+    """Hour budget settings (B1 to B5, B9).
+
+    ``hour_budget_kwh`` is the static budget. With ``dynamic`` on, the budget rises to the
+    upper limit of the month's tariff step (B5), never past ``ceiling_kwh`` (B9).
+    """
 
     hour_budget_kwh: float
     safety_margin_kwh: float = DEFAULT_SAFETY_MARGIN_KWH
     window: timedelta = DEFAULT_WINDOW
+    dynamic: bool = False
+    tariff_steps_kwh: tuple[float, ...] = DEFAULT_TARIFF_STEPS_KWH
+    ceiling_kwh: float | None = None
 
     def __post_init__(self) -> None:
         if self.hour_budget_kwh <= 0:
             raise ValueError("hour budget must be above 0 kWh")
+        steps = self.tariff_steps_kwh
+        if not steps or steps[0] <= 0 or any(b <= a for a, b in pairwise(steps)):
+            raise ValueError("tariff steps must be rising limits above 0 kWh")
+        if self.ceiling_kwh is not None and self.ceiling_kwh < self.hour_budget_kwh:
+            raise ValueError("the dynamic budget ceiling cannot be below the hour budget")
         if self.safety_margin_kwh < 0:
             raise ValueError("safety margin cannot be negative")
         if (
@@ -295,6 +309,8 @@ class MeterReading:
     power_w: float
     updated_at: datetime
     hour_import_kwh: float | None = None
+    month_threshold_kwh: float | None = None  # B6: the reader's current step limit.
+    month_peaks_kwh: tuple[float, ...] | None = None  # The reader's three month peaks.
 
 
 @dataclass(frozen=True)
@@ -475,6 +491,22 @@ class LoadView:
 
 
 @dataclass(frozen=True)
+class MonthBudget:
+    """The effective hour budget and where it came from (B4 to B10).
+
+    ``average_kwh`` is the month's three-peak average, ``step_limit_kwh`` the upper limit of
+    the step it is in, and ``peaks_kwh`` the peaks behind it, highest first. ``source`` is
+    static, own (the addon's stored hourly totals) or meter (the reader's month values).
+    """
+
+    budget_kwh: float
+    source: str = "static"
+    average_kwh: float | None = None
+    step_limit_kwh: float | None = None
+    peaks_kwh: tuple[float, ...] = ()
+
+
+@dataclass(frozen=True)
 class Status:
     """What the control saw in one step, for entities, the log and the simulator."""
 
@@ -491,3 +523,4 @@ class Status:
     cars: Mapping[str, CarView] = field(default_factory=dict)
     loads: Mapping[str, LoadView] = field(default_factory=dict)
     thermostats: Mapping[str, LoadView] = field(default_factory=dict)
+    month: MonthBudget | None = None

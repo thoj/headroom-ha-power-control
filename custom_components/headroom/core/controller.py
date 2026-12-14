@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 
 from .allocate import AT_RISK_GROUP, Block, Claim, share
 from .budget import (
@@ -54,6 +54,7 @@ from .model import (
     ControlConfig,
     DeadlineStatus,
     MeterReading,
+    MonthBudget,
     Notify,
     PauseCharger,
     Readings,
@@ -63,6 +64,7 @@ from .model import (
     Status,
     TurnOffLoad,
 )
+from .month import add_window_total, month_budget, month_key
 from .shed import Item, classify, may_restore, restore, shed
 from .state import CarState, ChargerState, ControlState
 
@@ -103,6 +105,7 @@ class _Context:
     headroom_kwh: float
     left: timedelta
     safe_mode: bool
+    budget_kwh: float
 
     @property
     def over_budget(self) -> bool:
@@ -114,7 +117,7 @@ class _Context:
         return self.left <= self.config.no_raise_tail
 
     def against_budget(self) -> str:
-        budget = self.config.budget.hour_budget_kwh
+        budget = self.budget_kwh
         return f"projected {self.projected_kwh:.1f} kWh against a budget of {budget:.1f}"
 
 
@@ -150,14 +153,15 @@ def step(config: ControlConfig, state: ControlState, readings: Readings) -> Step
     safe_mode = meter is None or now - meter.updated_at > config.meter_timeout
     power_w = meter.power_w if meter is not None else (st.last_power_w or 0.0)
 
-    _advance_window(st, now, start, window)
+    _advance_window(st, now, start, window, local_now.tzinfo)
+    month = _month(config, st, meter, local_now, start, prev_step)
     energy = _energy_so_far(st, readings.meter, now, start)
     st.last_step_at = now
     st.last_power_w = power_w
     st.safe_mode = safe_mode
 
     left = time_left(now, window)
-    usable = config.budget.usable_kwh
+    usable = month.budget_kwh - config.budget.safety_margin_kwh  # B3
     projected = projected_use_kwh(energy, power_w, left)
     headroom = headroom_kwh(usable, projected)
     allowed = allowed_power_w(usable, energy, left)
@@ -181,7 +185,7 @@ def step(config: ControlConfig, state: ControlState, readings: Readings) -> Step
     else:
         st.headroom_positive_since = None
 
-    ctx = _Context(config, now, projected, headroom, left, safe_mode)
+    ctx = _Context(config, now, projected, headroom, left, safe_mode, month.budget_kwh)
     cars: dict[str, CarView] = {}
 
     plans: list[_Plan] = []
@@ -223,7 +227,7 @@ def step(config: ControlConfig, state: ControlState, readings: Readings) -> Step
         window_end=start + window,
         energy_kwh=energy,
         projected_kwh=projected,
-        budget_kwh=config.budget.hour_budget_kwh,
+        budget_kwh=month.budget_kwh,
         headroom_kwh=headroom,
         headroom_w=allowed - power_w,
         house_w=house,
@@ -232,15 +236,55 @@ def step(config: ControlConfig, state: ControlState, readings: Readings) -> Step
         cars=cars,
         loads={i.id: i.view for i in items if i.kind == "load"},
         thermostats={i.id: i.view for i in items if i.kind == "thermostat"},
+        month=month,
     )
     return StepResult(st, tuple(commands), status)
+
+
+# ---------------------------------------------------------------- month and budget
+
+
+def _month(
+    config: ControlConfig,
+    st: ControlState,
+    meter: MeterReading | None,
+    local_now: datetime,
+    start: datetime,
+    prev: datetime | None,
+) -> MonthBudget:
+    """The effective budget for this step (B5 to B10), keeping track of the month."""
+    window = config.budget.window
+    now = local_now.astimezone(UTC)
+    first = local_now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    first_window = window_start(first, window)
+    key = month_key(local_now)
+    missed = prev is not None and now - prev > window
+    if st.month_key != key:
+        # Complete only if the controller ran into the month, or started in its first window.
+        ran_in = st.month_key is not None and prev is not None and not missed
+        st.month_complete = ran_in or start == first_window
+        st.month_key = key
+    elif missed:
+        st.month_complete = False  # A whole window went by unseen; a peak may be missing.
+    # The reader's month values may lag the new month, as its hour counter lags the hour.
+    use_meter = meter is not None and start != first_window
+    return month_budget(
+        config.budget,
+        {day: kwh for day, kwh in st.day_peaks if day[:7] == key},  # B10
+        local_now.date().isoformat(),
+        st.month_complete,
+        meter.month_threshold_kwh if use_meter and meter is not None else None,
+        meter.month_peaks_kwh if use_meter and meter is not None else None,
+    )
 
 
 # ---------------------------------------------------------------- energy this window
 
 
-def _advance_window(st: ControlState, now: datetime, start: datetime, window: timedelta) -> None:
-    """Add energy since the last step and roll the window over at its end (M3)."""
+def _advance_window(
+    st: ControlState, now: datetime, start: datetime, window: timedelta, tz: tzinfo | None
+) -> None:
+    """Add energy since the last step and roll the window over at its end (M3, B7)."""
     prev = st.last_step_at
     power = st.last_power_w or 0.0
 
@@ -254,6 +298,9 @@ def _advance_window(st: ControlState, now: datetime, start: datetime, window: ti
             st.integrated_kwh += energy_kwh(power, old_end - prev)
         total = st.meter_hour_max_kwh if st.meter_hour_max_kwh is not None else st.integrated_kwh
         st.hourly_totals = (*st.hourly_totals, (st.window_start, total))[-MAX_HOURLY_TOTALS:]
+        st.day_peaks, st.peak_hour_start, st.peak_hour_kwh = add_window_total(
+            st.day_peaks, st.peak_hour_start, st.peak_hour_kwh, st.window_start, total, tz
+        )
         carry_from = max(start, prev) if prev is not None else start
         st.window_start = start
         st.integrated_kwh = energy_kwh(power, now - carry_from)
