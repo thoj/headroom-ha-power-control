@@ -29,6 +29,7 @@ from .const import (
     CONF_NAME,
     CONF_POWER,
     CONF_POWER_W,
+    CONF_SOC,
     CONF_TTL,
     DEFAULT_BUDGET,
     DOMAIN,
@@ -85,6 +86,16 @@ def scan_pickers(hass: HomeAssistant) -> tuple[dict[str, Any], list[str]]:
         "easee_devices": easee_devices,
     }
     return info, hour_ids
+
+
+def soc_candidates(hass: HomeAssistant) -> list[str]:
+    """Sensors that can be a car's state of charge: device class battery or unit %."""
+    return sorted(
+        s.entity_id
+        for s in hass.states.async_all("sensor")
+        if s.attributes.get("device_class") == "battery"
+        or s.attributes.get("unit_of_measurement") == "%"
+    )
 
 
 def _unit_ok(hass: HomeAssistant, entity_id: str | None, units: dict[str, float]) -> bool:
@@ -169,6 +180,11 @@ class HeadroomProbeOptionsFlow(OptionsFlow):
         """Edit the options."""
         if user_input is not None:
             return self.async_create_entry(data=user_input)
+        soc_cfg = sel.EntitySelectorConfig(domain="sensor", multiple=True)
+        if candidates := soc_candidates(self.hass):
+            soc_cfg["include_entities"] = candidates
+        else:
+            soc_cfg["device_class"] = "battery"
         schema = vol.Schema(
             {
                 vol.Required(CONF_TTL, default=0): sel.NumberSelector(
@@ -183,6 +199,7 @@ class HeadroomProbeOptionsFlow(OptionsFlow):
                         translation_key=CONF_CARD_MODE,
                     )
                 ),
+                vol.Optional(CONF_SOC, default=[]): sel.EntitySelector(soc_cfg),
             }
         )
         return self.async_show_form(

@@ -39,19 +39,21 @@ from homeassistant.helpers.service import async_get_all_descriptions
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .circuit import CircuitAnalysis, SplitTest
+from .circuit import CircuitAnalysis, SplitTest, is_charging
 from .const import (
     CIRCUIT_RATED_DEFAULT_A,
     CONF_BUDGET,
     CONF_CHARGER,
     CONF_HOUR,
     CONF_POWER,
+    CONF_SOC,
     CONF_TTL,
     DEFAULT_BUDGET,
     DIAG_EVERY_S,
     DOMAIN,
     ENERGY_UNITS,
     EVENT_CARD_LOADED,
+    FRESHNESS_ROLES,
     POWER_UNITS,
     READBACK_WINDOW_S,
     STEP_INTERVAL,
@@ -63,6 +65,7 @@ from .easee import (
     ALLOWED_SERVICES,
     EASEE_DOMAIN,
     FORBIDDEN_SERVICES,
+    SERVICE_ACTION_COMMAND,
     SERVICE_DYNAMIC_LIMIT,
     TARGET_STYLES,
     ForbiddenEaseeCallError,
@@ -71,7 +74,10 @@ from .easee import (
     charger_id_of,
     describe_device_entities,
 )
-from .timeline import Timeline
+from .freshness import Freshness
+from .pause import PauseTest
+from .session import ChargerSessions
+from .timeline import UNUSABLE, Timeline
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -93,6 +99,25 @@ QUESTIONS: dict[str, str] = {
     "so it shows up in the card picker?",
     "circuit": "With two chargers on one circuit, how is the current split, and does the sum "
     "stay within the circuit rating?",
+    "pause": "After a charger is paused with easee.action_command, which status does Easee "
+    "report, and how fast do status and power follow pause and resume?",
+    "status": "Which status values, and which reasons for no current while not charging, does "
+    "each Easee charger report, and for how long?",
+    "freshness": "How often do charger power, current and session energy update while "
+    "charging, counting same-value writes (last_reported)?",
+    "session": "When does each charger's session energy reset, and does it match the "
+    "integral of charger power?",
+    "soc": "How often do the car state of charge sensors update, and should the 6 hour "
+    "freshness rule use last_changed or last_reported?",
+}
+# Answer sensor names for the keys that are not Q1 to Q8.
+TITLES: dict[str, str] = {
+    "circuit": "Circuit",
+    "pause": "Pause test",
+    "status": "Status values",
+    "freshness": "Power freshness",
+    "session": "Session energy",
+    "soc": "Car SoC",
 }
 
 MAIN = "main"  # key of the charger picked in setup; subentry chargers use the subentry id
@@ -191,7 +216,7 @@ class Charger:
     roles: dict[str, str] = field(default_factory=dict)
     entities: list[dict[str, Any]] = field(default_factory=list)
     intervals: dict[str, Interval] = field(default_factory=dict)
-    unsub: Callable[[], None] | None = None
+    unsubs: list[Callable[[], None]] = field(default_factory=list)
 
     def state(self, hass: HomeAssistant, role: str) -> State | None:
         """Return the state of the entity with this role, if one was found."""
@@ -285,6 +310,16 @@ class Probe:
         self.timeline = Timeline(hass, entry.entry_id)
         self.analysis = CircuitAnalysis(self.timeline, self.circuit_rating)
         self.split = SplitTest(self)
+        # Step 2 checks: pause/resume test, status values, freshness, session energy, SoC.
+        self.sessions = ChargerSessions(self.timeline)
+        self.pause = PauseTest(self)
+        self.freshness: dict[str, Freshness] = {}
+        self.soc_entities: list[str] = list(entry.options.get(CONF_SOC) or [])
+        self.action_command_fields: list[str] = []
+        self.action_command_options: list[str] | None = None
+        self.timeline.providers["freshness"] = lambda: {
+            e: f.to_store() for e, f in self.freshness.items()
+        }
 
         # Step timing (Q7).
         self.step_calc = Stats()
@@ -303,13 +338,17 @@ class Probe:
         await self._async_restore()
         await self.timeline.async_load()
         self.split.warn_if_interrupted()
-        self.analysis.replay(list(self.timeline.samples))
-        self.timeline.listeners.append(self.analysis.feed)
+        self.pause.restore()
+        samples = list(self.timeline.samples)
+        self.analysis.replay(samples)
+        self.sessions.replay(samples)
+        self.timeline.listeners += [self.analysis.feed, self.sessions.feed]
         self.timeline.marker("start")
         hass = self.hass
         self.timeline.register(self.power_entity, None, "meter_power")
         self._timeline_add(self.power_entity, hass.states.get(self.power_entity), initial=True)
         await self._async_setup_easee()
+        self._setup_soc()
         self.subentry_adders.append(self.add_subentry)
         for entity_id in self.meter_entities:
             self._read_meter(entity_id, hass.states.get(entity_id))
@@ -329,14 +368,15 @@ class Probe:
 
     async def async_stop(self) -> None:
         """Abort a split test (restoring both limits), stop listening, write the stores (Q6)."""
+        await self.pause.async_stop("unload")
         await self.split.async_stop("unload")
         for unsub in self._unsubs:
             unsub()
         self._unsubs.clear()
         for charger in self.chargers.values():
-            if charger.unsub:
-                charger.unsub()
-                charger.unsub = None
+            for unsub in charger.unsubs:
+                unsub()
+            charger.unsubs.clear()
         if self._lag_handle:
             self._lag_handle.cancel()
         self._advance(dt_util.utcnow())
@@ -348,6 +388,7 @@ class Probe:
 
     async def _on_ha_stop(self, _event: Event) -> None:
         """Home Assistant does not unload entries when it stops: restore and save here."""
+        await self.pause.async_stop("Home Assistant stopping")
         await self.split.async_stop("Home Assistant stopping")
         self.timeline.marker("stop")
         await self.timeline.async_save()
@@ -549,12 +590,25 @@ class Probe:
             for s in (*sorted(ALLOWED_SERVICES), *sorted(FORBIDDEN_SERVICES), "action_command")
         }
         descriptions = await async_get_all_descriptions(hass)
-        fields = descriptions.get(EASEE_DOMAIN, {}).get(SERVICE_DYNAMIC_LIMIT, {}).get("fields", {})
+        easee = descriptions.get(EASEE_DOMAIN, {})
+        fields = easee.get(SERVICE_DYNAMIC_LIMIT, {}).get("fields", {})
         self.limit_fields = sorted(fields)
+        command_fields = easee.get(SERVICE_ACTION_COMMAND, {}).get("fields", {})
+        self.action_command_fields = sorted(command_fields)
+        select = (
+            command_fields.get(SERVICE_ACTION_COMMAND, {}).get("selector", {}).get("select") or {}
+        )
+        if options := select.get("options"):
+            self.action_command_options = [
+                o["value"] if isinstance(o, dict) else str(o) for o in options
+            ]
         _LOGGER.info(
-            "Q1 easee services %s, set_charger_dynamic_limit fields %s",
+            "Q1 easee services %s, set_charger_dynamic_limit fields %s, action_command fields "
+            "%s, options %s",
             self.easee_services,
             self.limit_fields,
+            self.action_command_fields,
+            self.action_command_options,
         )
         if self.charger_device_id:
             self._add_charger(MAIN, self.charger_device_id, None)
@@ -607,20 +661,92 @@ class Probe:
             if entity_id := roles.get(role):
                 self.timeline.register(entity_id, label, role)
                 self._timeline_add(entity_id, hass.states.get(entity_id), initial=True)
+        fresh = []
+        for role in FRESHNESS_ROLES:
+            if entity_id := roles.get(role):
+                self._add_freshness(entity_id, label, role)
+                fresh.append(entity_id)
         if ids := [e["entity_id"] for e in entities]:
-            charger.unsub = async_track_state_change_event(
-                hass, ids, partial(self._on_easee_change, charger)
+            charger.unsubs.append(
+                async_track_state_change_event(hass, ids, partial(self._on_easee_change, charger))
             )
+        if fresh:
+            charger.unsubs.append(
+                async_track_state_report_event(hass, fresh, partial(self._on_easee_report, charger))
+            )
+
+    @callback
+    def _add_freshness(self, entity_id: str, label: str | None, role: str) -> None:
+        if entity_id not in self.freshness:
+            fresh = Freshness(entity_id, label, role)
+            fresh.restore(self.timeline.loaded.get("freshness", {}).get(entity_id))
+            self.freshness[entity_id] = fresh
+
+    @callback
+    def _setup_soc(self) -> None:
+        """Watch the car state of charge sensors picked in the options."""
+        hass = self.hass
+        for entity_id in self.soc_entities:
+            self.timeline.register(entity_id, None, "car_soc")
+            self._timeline_add(entity_id, hass.states.get(entity_id), initial=True)
+            self._add_freshness(entity_id, None, "car_soc")
+        if self.soc_entities:
+            self._unsubs += [
+                async_track_state_change_event(hass, self.soc_entities, self._on_soc_change),
+                async_track_state_report_event(hass, self.soc_entities, self._on_soc_report),
+            ]
+
+    def charging(self, charger: Charger) -> bool:
+        """True while the charger's status says charging."""
+        state = charger.state(self.hass, "status")
+        return state is not None and is_charging(state.state)
+
+    def any_charging(self) -> bool:
+        """True while any watched charger is charging (a car's SoC should move then)."""
+        return any(self.charging(c) for c in self.chargers.values())
+
+    @callback
+    def _fresh(self, entity_id: str, new: State | None, *, changed: bool, charging: bool) -> None:
+        if (fresh := self.freshness.get(entity_id)) is not None and new is not None:
+            fresh.update(
+                dt_util.utcnow().timestamp(),
+                changed=changed,
+                usable=new.state not in UNUSABLE,
+                charging=charging,
+            )
+
+    @callback
+    def _on_easee_report(self, charger: Charger, event: Event[EventStateReportedData]) -> None:
+        # The same value written again: last_reported moves, last_changed does not.
+        entity_id = event.data["entity_id"]
+        self._fresh(
+            entity_id, event.data["new_state"], changed=False, charging=self.charging(charger)
+        )
+
+    @callback
+    def _on_soc_change(self, event: Event[EventStateChangedData]) -> None:
+        old, new = event.data["old_state"], event.data["new_state"]
+        self._timeline_add(event.data["entity_id"], new)
+        changed = old is None or new is None or old.state != new.state
+        self._fresh(event.data["entity_id"], new, changed=changed, charging=self.any_charging())
+
+    @callback
+    def _on_soc_report(self, event: Event[EventStateReportedData]) -> None:
+        entity_id = event.data["entity_id"]
+        self._fresh(entity_id, event.data["new_state"], changed=False, charging=self.any_charging())
 
     @callback
     def remove_charger(self, key: str) -> None:
         """Stop watching a deleted charger subentry. Its timeline samples are kept."""
         if (charger := self.chargers.pop(key, None)) is None:
             return
-        if charger.unsub:
-            charger.unsub()
+        for unsub in charger.unsubs:
+            unsub()
+        charger.unsubs.clear()
         self._close_readback(key)
         self.split.abort(f"charger {charger.label} was removed")
+        if self.pause.charger is charger:
+            self.pause.abort(f"charger {charger.label} was removed")
         _LOGGER.info("Q2 stopped watching charger %s", charger.label)
 
     def split_pair(self) -> list[Charger]:
@@ -701,6 +827,10 @@ class Probe:
         now = time.monotonic()
         charger.intervals.setdefault(entity_id, Interval()).tick(now)
         self._timeline_add(entity_id, new)
+        if entity_id in self.freshness:
+            old = event.data["old_state"]
+            changed = old is None or new is None or old.state != new.state
+            self._fresh(entity_id, new, changed=changed, charging=self.charging(charger))
         if charger.key == MAIN and entity_id == charger.roles.get("dynamic_limit"):
             self._capture_initial_limit()
         if entity_id == charger.roles.get("status"):
@@ -843,6 +973,11 @@ class Probe:
             "q7": self._q7(),
             "q8": self._q8(),
             "circuit": self._circuit(),
+            "pause": (self.pause.answer(), self.pause.details()),
+            "status": (self.sessions.status_answer(), self.sessions.status_details()),
+            "freshness": self._freshness(),
+            "session": self._session(),
+            "soc": self._soc(),
         }
         result = {
             key: {"question": QUESTIONS[key], "answer": answer[:255], "details": details}
@@ -858,6 +993,8 @@ class Probe:
             "device": self.main.device if self.main else {},
             "easee_services_present": self.easee_services,
             "set_charger_dynamic_limit_fields": self.limit_fields,
+            "action_command_fields": self.action_command_fields,
+            "action_command_options": self.action_command_options,
             "time_to_live_sent": self.ttl or None,
             "calls": list(self.calls),
         }
@@ -1039,6 +1176,99 @@ class Probe:
         if split := self.split.short():
             text = f"{split}; {text}"
         return text, details
+
+    def _freshness(self) -> tuple[str, dict[str, Any]]:
+        now = dt_util.utcnow().timestamp()
+        chargers = [f for f in self.freshness.values() if f.charger is not None]
+        details: dict[str, Any] = {
+            "entities": {f.entity_id: f.as_dict(now) for f in chargers},
+            "longest_gap_while_charging_s": {},
+            "method": (
+                "an update is a state_changed (value or attributes) or a state_reported (same "
+                "value written again, State.last_reported); split by the charger's status at "
+                "the update; unavailable is not an update; restarts start new gaps"
+            ),
+        }
+        parts = []
+        for charger in self.chargers.values():
+            words = []
+            for f in chargers:
+                if f.charger != charger.label:
+                    continue
+                gaps = f.gaps["charging"]
+                longest = gaps.max if gaps.count else 0.0
+                if self.charging(charger) and (open_gap := f.open_gap(now)):
+                    longest = max(longest, open_gap)
+                details["longest_gap_while_charging_s"][f.entity_id] = round(longest, 1)
+                if f.role in ("power", "session_energy"):
+                    if not gaps.count:
+                        words.append(f"{f.role} no updates")
+                        continue
+                    writes = f.reports["charging"]
+                    words.append(
+                        f"{f.role} {gaps.short()} longest {longest:.0f} s, "
+                        f"{writes} same-value writes"
+                    )
+            if words:
+                parts.append(f"{charger.label} while charging: {'; '.join(words)}")
+        if not parts:
+            return "No charger power entity watched", details
+        return " | ".join(parts), details
+
+    def _session(self) -> tuple[str, dict[str, Any]]:
+        details = {
+            "per_charger": self.sessions.session_details(),
+            "session_energy_update_interval_s": {
+                f.entity_id: {b: g.as_dict() for b, g in f.gaps.items()}
+                for f in self.freshness.values()
+                if f.role == "session_energy"
+            },
+            "method": (
+                "a session runs from the status leaving disconnected to its return; energy and "
+                "power are counted from the first drop (reset) of session energy if there is "
+                "one, else from plug-in; power is integrated over the timeline"
+            ),
+        }
+        return self.sessions.session_answer(), details
+
+    def _soc(self) -> tuple[str, dict[str, Any]]:
+        now = dt_util.utcnow().timestamp()
+        flaps = self.timeline.flapping()["per_entity"]
+        details: dict[str, Any] = {}
+        parts = []
+        for entity_id in self.soc_entities:
+            f = self.freshness.get(entity_id)
+            if f is None:
+                continue
+            sid = self.timeline.ids.get(entity_id, "")
+            details[entity_id] = {
+                **f.as_dict(now),
+                "unavailable": flaps.get(sid),
+                "updates_while_charging": f.changes["charging"] + f.reports["charging"],
+                "changes_while_charging": f.changes["charging"],
+            }
+            writes = sum(f.reports.values())
+            changes = sum(f.changes.values())
+            unchanged_h = f.longest_reports_only_s / 3600
+            if writes:
+                verdict = (
+                    f"use last_reported: unchanged for up to {unchanged_h:.1f} h while "
+                    "still being written"
+                )
+            else:
+                verdict = "no same-value writes seen, so last_reported equals last_changed"
+            charging_text = (
+                f"{f.changes['charging']} changes while charging"
+                if f.changes["charging"] or f.reports["charging"]
+                else "no update while charging"
+            )
+            parts.append(
+                f"{entity_id}: {changes} changes, {writes} same-value writes, {charging_text}; "
+                f"{verdict}"
+            )
+        if not self.soc_entities:
+            return "No car SoC sensor picked (options)", details
+        return "; ".join(parts), details
 
     def report(self) -> str:
         """Return a markdown report of all answers."""

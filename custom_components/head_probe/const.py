@@ -13,6 +13,7 @@ CONF_CHARGER: Final = "charger_device"
 CONF_TTL: Final = "time_to_live"
 CONF_BUDGET: Final = "hour_budget_kwh"
 CONF_CARD_MODE: Final = "card_mode"
+CONF_SOC: Final = "car_soc_entities"
 CONF_NAME: Final = "name"
 CONF_ENTITY: Final = "entity"
 CONF_POWER_W: Final = "power_w"
@@ -50,7 +51,12 @@ TIMELINE_ROLES: Final = (
     "reason_no_current",
     "phase_mode",
     "online",
+    "session_energy",
+    "lifetime_energy",
 )
+# Roles whose updates (changes and same-value writes) are timed while charging and otherwise.
+FRESHNESS_ROLES: Final = ("power", "current", "session_energy")
+GAPS_KEPT: Final = 500  # intervals kept per entity and bucket, for the 90th percentile
 BURST_WINDOW_S: Final = 10.0  # changes to unavailable this close together form one burst
 MAX_GAP_S: Final = 900.0  # longer gaps between samples are not counted in the circuit summary
 CIRCUIT_RATED_DEFAULT_A: Final = 20.0
@@ -62,7 +68,13 @@ SPLIT_HOLD_S: Final = 180.0
 SPLIT_POLL_S: Final = 5.0
 SPLIT_UNUSABLE_ABORT_S: Final = 60.0
 
+# Pause/resume test (manual only).
+PAUSE_WATCH_S: Final = 90.0
+RESUME_WATCH_S: Final = 120.0
+POWER_ZERO_KW: Final = 0.1  # power at or below this counts as stopped
+POWER_BACK_KW: Final = 0.5  # power above this after resume counts as charging again
+
 CARD_FILE: Final = "headroom-probe-card.js"
 CARD_URL: Final = f"/{DOMAIN}/{CARD_FILE}"
-CARD_VERSION: Final = "0.0.2"
+CARD_VERSION: Final = "0.0.3"
 EVENT_CARD_LOADED: Final = f"{DOMAIN}_card_loaded"

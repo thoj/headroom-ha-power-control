@@ -1,5 +1,6 @@
 """Buttons: test every way of naming the charger, restore its limit, log the report, and
-run the circuit split test. Each press is the only thing that sends a limit."""
+run the circuit split test and the pause/resume test. Only presses (and the number) send
+anything to a charger."""
 
 from __future__ import annotations
 
@@ -27,7 +28,12 @@ async def async_setup_entry(
     probe = entry.runtime_data
     buttons: list[ButtonEntity] = [ReportButton(probe)]
     if probe.charger_device_id:
-        buttons += [TestTargetsButton(probe), RestoreLimitButton(probe), SplitTestButton(probe)]
+        buttons += [
+            TestTargetsButton(probe),
+            RestoreLimitButton(probe),
+            SplitTestButton(probe),
+            PauseTestButton(probe),
+        ]
     async_add_entities(buttons)
 
 
@@ -70,6 +76,21 @@ class SplitTestButton(ProbeEntity, ButtonEntity):
     async def async_press(self) -> None:
         """Start or abort. The test runs in the background."""
         await self.probe.split.async_press()
+
+
+class PauseTestButton(ProbeEntity, ButtonEntity):
+    """Pause the first charging charger with easee.action_command, watch, resume, watch.
+
+    Refused unless a watched charger reports charging. Pressing it again resumes at once.
+    """
+
+    def __init__(self, probe: Probe) -> None:
+        """Create."""
+        super().__init__(probe, "pause_test", "Run pause/resume test")
+
+    async def async_press(self) -> None:
+        """Start or abort. The test runs in the background."""
+        await self.probe.pause.async_press()
 
 
 class ReportButton(ProbeEntity, ButtonEntity):

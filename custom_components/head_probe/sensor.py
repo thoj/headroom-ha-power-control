@@ -14,7 +14,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN
 from .entity import ProbeEntity
-from .probe import QUESTIONS, Probe, ProbeConfigEntry
+from .probe import QUESTIONS, TITLES, Probe, ProbeConfigEntry
 
 
 async def async_setup_entry(
@@ -102,7 +102,7 @@ class QuestionSensor(ProbeEntity, SensorEntity):
 
     def __init__(self, probe: Probe, key: str) -> None:
         """Create."""
-        super().__init__(probe, key, f"{key.upper() if key[0] == 'q' else key.title()} answer")
+        super().__init__(probe, key, f"{TITLES.get(key, key.upper())} answer")
         self._key = key
 
     @property

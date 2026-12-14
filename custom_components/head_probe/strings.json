@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Headroom probe",
-        "description": "Throwaway probe. Pick the meter sensors and one Easee charger. The probe only sends the charger dynamic limit, and only when you change its number entity or press one of its buttons. It records the states of every charger in a timeline.",
+        "description": "Throwaway probe. Pick the meter sensors and one Easee charger. The probe only sends the charger dynamic limit, and pause or resume in the pause/resume test, and only when you change its number entity or press one of its buttons. It records the states of every charger in a timeline.",
         "data": {
           "power_entity": "Import power",
           "hour_energy_entity": "Import this hour",
@@ -32,12 +32,14 @@
         "data": {
           "time_to_live": "Time to live for the charger limit",
           "hour_budget_kwh": "Hour budget",
-          "card_mode": "How the test card is registered"
+          "card_mode": "How the test card is registered",
+          "car_soc_entities": "Car state of charge sensors"
         },
         "data_description": {
           "time_to_live": "0 sends no time to live, as Headroom will (U5).",
           "hour_budget_kwh": "Only used to compute what a control step would set. Nothing is sent.",
-          "card_mode": "Lovelace resource (storage mode only) or an extra frontend module (works with YAML dashboards too)."
+          "card_mode": "Lovelace resource (storage mode only) or an extra frontend module (works with YAML dashboards too).",
+          "car_soc_entities": "Optional. Sensors with device class battery or unit %. Only watched: how often they change and are written again, for the 6 hour freshness rule."
         }
       }
     }

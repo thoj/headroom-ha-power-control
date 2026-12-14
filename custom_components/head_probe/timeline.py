@@ -63,6 +63,10 @@ class Timeline:
         self.split_running: dict[str, Any] | None = None
         self.split_interrupted: dict[str, Any] | None = None
         self.listeners: list[Callable[[Sample], None]] = []
+        # Other parts of the probe keep small data in this store: key -> function giving
+        # the data to write. What was loaded is in self.loaded under the same key.
+        self.providers: dict[str, Callable[[], Any]] = {}
+        self.loaded: dict[str, Any] = {}
         self.dropped = 0
         self.saves = 0
         self.restore_info: dict[str, Any] = {}
@@ -89,6 +93,7 @@ class Timeline:
         self.split_tests = list(data.get("split_tests", []))[-SPLIT_TESTS_KEPT:]
         self.dropped = int(data.get("dropped", 0))
         self.split_interrupted = data.get("split_running")
+        self.loaded = dict(data.get("extra", {}))
         self.restore_info = {
             "store_key": self.store.key,
             "found": bool(data),
@@ -109,6 +114,7 @@ class Timeline:
             "attr_only": dict(self.attr_only),
             "split_tests": self.split_tests,
             "split_running": self.split_running,
+            "extra": {key: provide() for key, provide in self.providers.items()},
             "dropped": self.dropped,
             "saved_at": dt_util.utcnow().isoformat(),
         }

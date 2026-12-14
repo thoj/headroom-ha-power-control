@@ -11,8 +11,9 @@ dynamic limit from a number entity. It also records a two-car charging session o
 (see [Two-car session](#two-car-session)). It answers each question in three places:
 
 - **Answer sensors:** `sensor.headroom_probe_q1_answer` to `sensor.headroom_probe_q8_answer`,
-  plus `sensor.headroom_probe_circuit_answer` for the two-car session (diagnostic). The state
-  is a short answer. The `details` attribute holds the measurements. Details are left out of
+  plus, for the two-car session and the Step 2 checks, `sensor.headroom_probe_circuit_answer`,
+  `_pause_test_answer`, `_status_values_answer`, `_power_freshness_answer`,
+  `_session_energy_answer` and `_car_soc_answer` (all diagnostic). The state is a short answer. The `details` attribute holds the measurements. Details are left out of
   the recorder.
 - **Log lines:** every line starts with `Q1` to `Q8`.
 - **Report:** the **Log probe report** button writes all answers, the circuit summary
@@ -24,14 +25,16 @@ dynamic limit from a number entity. It also records a two-car charging session o
 The level 5 rules in [Testing.md](../../docs/Testing.md) apply.
 
 - All Easee calls go through `easee.async_call_easee`. It only allows
-  `easee.set_charger_dynamic_limit`, and it refuses `set_charger_max_limit` and
-  `set_circuit_max_limit` by name.
+  `easee.set_charger_dynamic_limit`, and `easee.action_command` with `pause` or `resume`. It
+  refuses every other command, and `set_charger_max_limit` and `set_circuit_max_limit` by name.
 - The probe sends nothing by itself. A limit is sent only when someone changes the number or
   presses a button. The control-like step computes `would_set_a` but never sends it. Watching
   both chargers and recording the timeline sends nothing.
 - **Run circuit split test** is the only button that sends limits to the second charger. It
   never sets less than 6 A or more than a charger's starting limit, sends no time to live (even
   if one is set in the options), and always puts both starting limits back.
+- **Run pause/resume test** is the only button that sends `pause` and `resume`. It always
+  sends `resume` at the end, and at once when it is aborted.
 - The limit goes out without a time to live, as U5 requires. You can set a time to live in the
   options.
 - The first dynamic limit the charger reports is stored as `initial_limit` and logged as a
@@ -76,8 +79,9 @@ The probe watches the charger picked in setup and every charger subentry (add Ve
 the **+** menu if it is not there). Without anyone doing anything it records:
 
 - **Timeline:** every state change of each charger's status, power, current, output limit,
-  dynamic charger limit, reason for no current, phase mode and online entities, and of the
-  meter power entity. `unavailable` and `unknown` are recorded as states. Changes of
+  dynamic charger limit, reason for no current, phase mode, online, session energy and
+  lifetime energy entities, of the meter power entity, and of the car state of charge sensors
+  picked in the options. `unavailable` and `unknown` are recorded as states. Changes of
   attributes only are counted, not recorded.
 - **Flapping:** each change to unavailable or unknown is counted per entity, with its time and
   how long it lasted. Changes within 10 s of each other count as one burst. Q2 shows the totals.
@@ -85,11 +89,29 @@ the **+** menu if it is not there). Without anyone doing anything it records:
   at the same time, each charger's current against its reported limit while both charged, and
   the summed current against the circuit rating (`circuit_ratedCurrent` from the status
   attributes, else 20 A).
+- **Status values** (`sensor.headroom_probe_status_values_answer`): every status value each
+  charger reported, with first and last seen and the total time in it, and the reasons for no
+  current seen while not charging. This is what maps Easee statuses onto connected, charging,
+  paused, done and error.
+- **Power freshness** (`sensor.headroom_probe_power_freshness_answer`): how often power,
+  current and session energy update, while charging and otherwise (min, average, 90th
+  percentile, maximum, longest gap while charging). Same-value writes (`last_reported`) count
+  as updates and are counted on their own.
+- **Session energy** (`sensor.headroom_probe_session_energy_answer`): a session runs from the
+  status leaving `disconnected` to its return. Per session: the session energy at plug-in,
+  when it first drops (resets) relative to plug-in and to the charging start, and the energy
+  gained against the integral of charger power (kWh and %).
+- **Car SoC** (`sensor.headroom_probe_car_soc_answer`): pick one or more car state of charge
+  sensors in the options (**Car state of charge sensors**, any sensor with device class battery
+  or unit %). For each: changes and same-value writes, intervals, the longest time it stayed
+  unchanged while still being written, unavailable spells, and whether it updates while a car
+  charges. The answer says whether the 6 hour freshness rule should use `last_changed` or
+  `last_reported`.
 
 Before the session:
 
 - Enable the disabled Easee entities on both chargers (current, output limit, reason for no
-  current, phase mode, online), then reload the probe. Q2's details list the missing ones under
+  current, phase mode, online, lifetime energy), then reload the probe. Q2's details list the missing ones under
   `missing_roles_and_disabled_entity`.
 - Check the circuit dynamic limit in the Easee app. An earlier time-to-live test may have left
   it lower than 20 A, which would cap both cars.
@@ -110,9 +132,25 @@ The split test needs someone present, with both cars charging:
    probe says so at the next start and shows the starting limits; it does not send them by
    itself.
 
+The pause/resume test needs someone present, with a car charging:
+
+1. Press **Run pause/resume test**. It picks the first watched charger that reports
+   `charging` (Høyre first), and refuses otherwise. It records status, power, current and the
+   status attributes, then sends `easee.action_command` `pause` (with `device_id`).
+2. For 90 s it records every change of status, power, current and reason for no current, with
+   the delay after the call and the status attributes that changed. Then it sends `resume`
+   and records 120 s more.
+3. Pressing the button again, unloading the probe or stopping Home Assistant sends `resume` at
+   once. `resume` is always sent at the end, with one retry; a notification says if it failed.
+   If Home Assistant dies during the test, the next start says the charger may still be paused.
+4. The answer shows the status sequence after pause and after resume, when power reached zero
+   and came back. Easee has no `paused` status of its own, so this shows what Headroom will see.
+
 After the session, press **Log probe report** and download diagnostics. The circuit summary
-and the split test results are under `summaries.circuit`, and the timeline and flapping
-counts are under `timeline`.
+and the split test results are under `summaries.circuit`, the pause/resume test under
+`summaries.pause`, the other Step 2 checks under `summaries.status`, `summaries.freshness`,
+`summaries.session` and `summaries.soc`, and the timeline and flapping counts under
+`timeline`.
 
 ## How the probe works
 
@@ -141,6 +179,16 @@ counts are under `timeline`.
   state keeps the last known value, and gaps over 15 minutes and restarts are not counted.
   The split test runs in the background and calls only `easee.set_charger_dynamic_limit`
   through `easee.async_call_easee`.
+- **Status values and session energy:** also built from the timeline sample by sample, when
+  the probe starts and then live. Power is integrated between timeline samples, which the
+  meter keeps about 10 s apart.
+- **Freshness:** `async_track_state_change_event` and `async_track_state_report_event` on each
+  charger's power, current and session energy entities and on the car SoC sensors. A
+  `state_reported` event is a same-value write: `last_reported` moves, `last_changed` does
+  not. Counts and interval stats (the last 500 intervals for the 90th percentile) are kept in
+  the timeline's store; the timeline itself only holds changes.
+- **Pause/resume test:** a background task, like the split test. Its results and a marker
+  for a test still running are kept in the timeline's store.
 - **Control-like step:** `async_track_time_interval` every 10 s, plus
   `async_track_state_change_event` and `async_track_state_report_event` on the meter entities.
 - **Test card:** `hass.http.async_register_static_paths([StaticPathConfig(...)])` in `async_setup`.
@@ -154,7 +202,7 @@ counts are under `timeline`.
 
   ```yaml
   resources:
-    - url: /head_probe/headroom-probe-card.js?v=0.0.2
+    - url: /head_probe/headroom-probe-card.js?v=0.0.3
       type: module
   ```
 

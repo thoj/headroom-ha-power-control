@@ -11,8 +11,11 @@ from homeassistant.helpers import entity_registry as er
 
 EASEE_DOMAIN: Final = "easee"
 SERVICE_DYNAMIC_LIMIT: Final = "set_charger_dynamic_limit"
-# The probe may only send the charger dynamic limit. Everything else is refused.
-ALLOWED_SERVICES: Final = frozenset({SERVICE_DYNAMIC_LIMIT})
+SERVICE_ACTION_COMMAND: Final = "action_command"
+# The probe may only send the charger dynamic limit, and action_command with pause or
+# resume (the pause/resume test). Everything else is refused.
+ALLOWED_SERVICES: Final = frozenset({SERVICE_DYNAMIC_LIMIT, SERVICE_ACTION_COMMAND})
+ALLOWED_ACTION_COMMANDS: Final = frozenset({"pause", "resume"})
 # Never called, by anything, ever (C4). Listed so the refusal message is explicit.
 FORBIDDEN_SERVICES: Final = frozenset({"set_charger_max_limit", "set_circuit_max_limit"})
 
@@ -30,11 +33,18 @@ async def async_call_easee(
     data: dict[str, Any],
     target: dict[str, Any] | None = None,
 ) -> None:
-    """Call an allowed Easee action and wait for it. Refuse the two max limits."""
+    """Call an allowed Easee action and wait for it. Refuse the two max limits, and every
+    action_command other than pause and resume."""
     if service in FORBIDDEN_SERVICES:
         raise ForbiddenEaseeCallError(f"easee.{service} is forbidden (C4)")
     if service not in ALLOWED_SERVICES:
         raise ForbiddenEaseeCallError(f"easee.{service} is not on the probe's allow list")
+    if service == SERVICE_ACTION_COMMAND:
+        command = data.get(SERVICE_ACTION_COMMAND)
+        if command not in ALLOWED_ACTION_COMMANDS:
+            raise ForbiddenEaseeCallError(
+                f"easee.action_command {command!r} is not allowed (only pause and resume)"
+            )
     await hass.services.async_call(EASEE_DOMAIN, service, data, blocking=True, target=target)
 
 
@@ -61,19 +71,21 @@ def charger_id_of(device: dr.DeviceEntry | None) -> str | None:
     return None
 
 
-# (role, entity domain, key). Matched against the translation key, the unique_id after the
-# charger serial, and the end of the entity id, in this order, so reason_for_no_current is
-# tried before current.
+# (role, entity domain, keys). Matched against the translation key (without "easee_"), the
+# unique_id after the charger serial, and the end of the entity id, in this order, so
+# reason_for_no_current is tried before current.
 ROLES: Final = (
-    ("dynamic_limit", "sensor", "dynamic_charger_limit"),
-    ("output_limit", "sensor", "output_limit"),
-    ("reason_no_current", "sensor", "reason_for_no_current"),
-    ("phase_mode", "sensor", "phase_mode"),
-    ("status", "sensor", "status"),
-    ("power", "sensor", "power"),
-    ("current", "sensor", "current"),
-    ("voltage", "sensor", "voltage"),
-    ("online", "binary_sensor", "online"),
+    ("dynamic_limit", "sensor", ("dynamic_charger_limit",)),
+    ("output_limit", "sensor", ("output_limit",)),
+    ("reason_no_current", "sensor", ("reason_for_no_current", "reason_no_current")),
+    ("phase_mode", "sensor", ("phase_mode",)),
+    ("status", "sensor", ("status",)),
+    ("session_energy", "sensor", ("session_energy",)),
+    ("lifetime_energy", "sensor", ("lifetime_energy",)),
+    ("power", "sensor", ("power",)),
+    ("current", "sensor", ("current",)),
+    ("voltage", "sensor", ("voltage",)),
+    ("online", "binary_sensor", ("online",)),
 )
 
 
@@ -93,11 +105,11 @@ def _role(entry: er.RegistryEntry, serial: str | None = None) -> tuple[str | Non
     """Guess the role of one Easee entity. Return (role, matched by an exact name)."""
     names = _names(entry, serial)
     object_id = entry.entity_id.split(".", 1)[1].lower()
-    for role, domain, key in ROLES:
-        if entry.domain == domain and key in names:
+    for role, domain, keys in ROLES:
+        if entry.domain == domain and names.intersection(keys):
             return role, True
-    for role, domain, key in ROLES:
-        if entry.domain == domain and object_id.endswith(f"_{key}"):
+    for role, domain, keys in ROLES:
+        if entry.domain == domain and any(object_id.endswith(f"_{key}") for key in keys):
             return role, False
     if entry.domain == "sensor" and (entry.original_device_class or entry.device_class) == "power":
         return "power", False
