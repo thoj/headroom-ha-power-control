@@ -45,6 +45,7 @@ tests/homeassistant/          level 3, inside Home Assistant's test framework
 tests/card/                   level 3, the status card in Node
 tests/docker/                 level 4: Home Assistant in Docker, stand-in reader and Easee charger
 tools/traceability.py         lists must requirements that have no test
+tools/dryrun_report.py        compares a week of dry run with what the house did (step 5)
 tools/probe/                  real-charger probe script (step 0)
 probe/custom_components/head_probe/  throwaway Home Assistant probe (step 0), installed by hand
 ```

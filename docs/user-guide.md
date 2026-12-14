@@ -35,7 +35,9 @@ Headroom.)
 3. Enter the **hour budget** in kWh: the most the home may import in one clock hour. There is
    no default. The form lists typical tariff steps (2, 5, 10, 15, 20, 25 kWh); the budget is
    usually the top of the step you want to stay in.
-4. On the Headroom integration page, use the **+** menu to add, in this order:
+4. To try Headroom without it sending anything, turn on **Dry run** under **Configure** now,
+   before adding a charger: Headroom writes a charger's phase mode as soon as it controls it.
+5. On the Headroom integration page, use the **+** menu to add, in this order:
    - **Cars:** battery capacity, and the car's state of charge entity if it has one.
    - **Chargers:** pick the Easee charger. Headroom finds its status and power entities and
      shows them for you to check. Set the phase mode, maximum current, priority and linked car.
@@ -181,3 +183,23 @@ When something looks wrong, open the Headroom integration, **⋮ > Download diag
 send the file. It holds the settings, the entities Headroom found for each charger, the last
 status, the reason log, and per charger every limit change Headroom did not make, with the
 time and what Headroom had sent. That last list shows another service changing the limits.
+
+## When something goes wrong
+
+| What you see | What it means | What to do |
+| --- | --- | --- |
+| Status **Safe mode** | Headroom lost the meter: the import power entity is unavailable or has not reported for a minute. Chargers drop to their minimum current; loads and thermostats stay as they are. | Check the meter reader and its MQTT connection. Headroom goes back to normal by itself when values come again. |
+| Status **Over budget** | Everything Headroom may reduce is already down, and the hour still looks set to go over. | Nothing to fix in Headroom: the rest of the house is drawing more than the budget. Raise the budget, or add loads or thermostats it may shed. |
+| A charger's row says its limit was set by another service, or the diagnostics list limit changes by others | Something else, usually Easee smart charging or Tibber, changes the charger's dynamic limit. The two fight over it. | Turn off Easee smart charging and Tibber's load balancing for that charger, or set the charger to **Limits only**. |
+| The log shows an action that **failed** | The Easee action was refused or did not reach the charger, for example while the Easee cloud is down. | When the charger does not show the new limit, Headroom sends it again. If it keeps failing, check the Easee integration. |
+| Headroom's **energy this hour** is far from the meter's own hour figure | Headroom reads the wrong entity, or the power unit is wrong. | Check the import power and hour import entities under **Configure**. |
+| "This device is not an Easee charger" when adding a charger | The device picked is not from the Easee integration. | Pick the charger device itself, not the Easee site or circuit. |
+| A charger is added but never slowed down | Headroom cannot read its status or power, or it is **Excluded**. | Check the charger's entities with **Reconfigure**, and that **Excluded** is off. Enable the Easee entities it needs. |
+| A setting entity refuses a value | The value does not fit the other settings; the message says why. | Change it under **Configure** or **Reconfigure** instead, where the form shows the reason next to the field. |
+| The card is not in the card picker | The dashboard resource is missing, or the browser has the old page. | Reload the browser. With YAML dashboards, add the resource line (above). |
+
+To hand everything back at once, turn off **Headroom control**: loads come back on, thermostats
+are restored and chargers get their maximum current.
+
+To ask for help, download the diagnostics (**⋮ > Download diagnostics** on the integration) and
+send the file with the time it went wrong. It holds no passwords or tokens.

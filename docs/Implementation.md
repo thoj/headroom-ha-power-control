@@ -117,7 +117,7 @@ The addon goes onto the real home in small steps, and control is switched on onl
 - [ ] Lower the budget to the wanted tariff step, and add loads and thermostats.
 - [ ] Run a charger in limits-only mode with Tibber for a few days.
 - [ ] Run the charger probes again on the release version, and correct the simulated charger where they differ.
-- [ ] Write the user guide: setup, settings and what to do when something goes wrong.
+- [x] Write the user guide: setup, settings and what to do when something goes wrong ([user guide](user-guide.md); the real-home checklist is [real-home.md](real-home.md), with `tools/dryrun_report.py` for the dry-run week).
 - [ ] Publish version 1.
 
 **Done:** version 1 is published when every gate has passed and the real home has run one week on the real budget with no avoidable hour over budget.

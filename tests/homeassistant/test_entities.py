@@ -290,6 +290,8 @@ async def test_O12_N4_diagnostics_hold_the_reason_log_and_the_limit_changes_by_o
     )
     assert data["status_word"] == "shedding"
     assert "Garage" in data["limit_changes_by_others"]
+    assert data["entities"]["home"]["last_action"] == "sensor.headroom_last_action"
+    assert data["entities"]["Garage"]["charger_state"].startswith("sensor.garage")
     import json
 
     json.dumps(data)  # The download must be JSON.

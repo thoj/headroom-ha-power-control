@@ -6,7 +6,7 @@ The tests run in file order and share one home (conftest.py): the removal test i
 from __future__ import annotations
 
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from .conftest import HOUSE_W, Home
 from .harness import Instance, wait_for
@@ -106,6 +106,23 @@ def test_N3_state_survives_a_real_restart(home: Home) -> None:
         lambda: ha.get(diagnostics)["data"]["state"]["last_step_at"] != stepped, 12, "a new step"
     )
     ha.call("number", "set_value", {"entity_id": "number.headroom_hour_budget", "value": 0.5})
+
+
+def test_the_dry_run_report_reads_a_real_home_assistant(home: Home) -> None:
+    """tools/dryrun_report.py, step 5's comparison, against the real API and recorder."""
+    from tools.dryrun_report import Client, fetch, report, rows
+
+    ha = home.ha
+    assert ha.token
+    end = datetime.now(UTC) + timedelta(minutes=1)
+    history = fetch(Client(ha.base, ha.token), end - timedelta(hours=2), end)
+    assert history.meter and history.chargers["Garage"]  # From the recorder.
+    table = rows(history)
+    assert any(r.import_kwh for r in table)
+    log = [e["reason"] for r in table for e in r.actions]
+    assert any(reason.startswith(("Garage reduced", "Garage paused")) for reason in log)
+    text = report(history)
+    assert "Dry run is OFF." in text and "| Garage kWh |" in text
 
 
 def test_U6_U7_the_circuit_falls_to_its_offline_limit_when_headroom_stops(home: Home) -> None:

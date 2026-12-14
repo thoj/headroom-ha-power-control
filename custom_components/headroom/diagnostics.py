@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
 if TYPE_CHECKING:
     from .runtime import HeadroomRuntime
@@ -30,6 +31,23 @@ def _plain(value: Any) -> Any:
     return value
 
 
+def _entities(hass: HomeAssistant, entry: ConfigEntry, names: dict[str, str]) -> dict[str, Any]:
+    """Headroom's own entity ids by item and key, since they follow the setup language.
+
+    Read by tools/dryrun_report.py. Unique ids are ``<entry id>_<item id or home>_<key>``.
+    """
+    found: dict[str, dict[str, str]] = {}
+    prefix = f"{entry.entry_id}_"
+    for reg in er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id):
+        if not str(reg.unique_id).startswith(prefix):
+            continue
+        item, _, key = str(reg.unique_id)[len(prefix) :].partition("_")
+        found.setdefault("home" if item == "home" else names.get(item, item), {})[key] = (
+            reg.entity_id
+        )
+    return found
+
+
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: ConfigEntry
 ) -> dict[str, Any]:
@@ -39,6 +57,7 @@ async def async_get_config_entry_diagnostics(
     names = {i.id: i.title for i in runtime.items}
     return {
         "settings": dict(entry.options),
+        "entities": _entities(hass, entry, names),
         "setting_changes": runtime.overrides,
         "dry_run": runtime.dry_run,
         "status_word": runtime.status_word,

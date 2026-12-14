@@ -24,7 +24,7 @@ python_version = "3.13"
 strict = true
 explicit_package_bases = true
 mypy_path = "."
-files = ["custom_components/headroom/core", "custom_components/headroom/easee.py", "simulator", "tools/traceability.py"]
+files = ["custom_components/headroom/core", "custom_components/headroom/easee.py", "simulator", "tools/traceability.py", "tools/dryrun_report.py"]
 
 # The Home Assistant layer: checked in .venv-ha, where Home Assistant's types exist (the
 # homeassistant job in CI names these files). The core environment does not follow into them.
