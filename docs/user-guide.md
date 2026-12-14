@@ -1,0 +1,183 @@
+# Headroom user guide
+
+Headroom keeps the home's grid import in every clock hour under a budget you set. It slows
+Easee chargers, switches off chosen loads and turns down thermostats, and still gets each car
+charged by its deadline. Everything is set up in the Home Assistant UI; no YAML is needed.
+
+> **Not ready for daily use.** Headroom has been tested in simulation and inside a test
+> Home Assistant, not yet on a real home. Turn on **Dry run** first (see below) and watch what
+> it would do before you let it send anything.
+
+## What you need
+
+- Home Assistant 2026.2 or later.
+- An AMS meter reader (amsleser.no type) with an import power entity in W or kW. An hour
+  import entity in kWh helps but is optional; without it Headroom adds up the power itself.
+- The [Easee integration](https://github.com/nordicopen/easee_hass) with your chargers.
+  Headroom reads each charger's status, power, current, dynamic charger limit, reason for no
+  current and online entities: enable any of them the Easee integration leaves disabled. The
+  charger form shows which ones Headroom found.
+- Turn off Easee smart charging and any other service that sets the charger limits (Tibber
+  load balancing, for example), or set the charger to **Limits only** (below). Headroom logs
+  every limit change it did not make, so you can see when something else changes it.
+
+## Install
+
+Copy `custom_components/headroom/` into your Home Assistant `config/custom_components/` and
+restart. (While the throwaway probe is still in this repository, HACS installs the probe, not
+Headroom.)
+
+## Set up
+
+1. **Settings > Devices & services > Add integration > Headroom.**
+2. Pick the meter's **import power** entity, and the hour import, month threshold and month
+   peak entities if your reader has them.
+3. Enter the **hour budget** in kWh: the most the home may import in one clock hour. There is
+   no default. The form lists typical tariff steps (2, 5, 10, 15, 20, 25 kWh); the budget is
+   usually the top of the step you want to stay in.
+4. On the Headroom integration page, use the **+** menu to add, in this order:
+   - **Cars:** battery capacity, and the car's state of charge entity if it has one.
+   - **Chargers:** pick the Easee charger. Headroom finds its status and power entities and
+     shows them for you to check. Set the phase mode, maximum current, priority and linked car.
+     **Phase mode is written to the charger** once, when Headroom starts: 1 phase, 3 phase, or
+     for **Switchable** Easee's automatic mode, which lets Headroom move the charger between
+     1 and 3 phases through the circuit limit.
+   - **Loads:** a switch and its rated power. Loads and thermostats share one shed order.
+   - **Thermostats:** a climate entity, its rated power, and how far to turn it down.
+
+Change any item later with its **⋮ > Reconfigure**, and the global settings with
+**Configure**. Headroom reloads with the new settings at once.
+
+### Dry run
+
+**Configure > Dry run** makes Headroom calculate and log every action without sending
+anything to chargers, loads or thermostats. Notifications are still sent. The status shows
+**Dry run** while it is on. Leave it on for a day or two and read the log (below).
+
+### Advanced: budget window
+
+With **Advanced mode** on in your user profile, **Configure** also shows the budget window
+length. Leave it at 60 minutes; shorter windows are for tests only.
+
+## Entities
+
+Headroom adds one device for the home and one for each charger, car, load and thermostat.
+
+| Device | Entities |
+| --- | --- |
+| Headroom | Status, energy this hour, projected hour use, effective hour budget, headroom power, hour ends, tariff step, month average and the three month peaks, last action; **hour budget**, **budget mode**, **Headroom control** (the master switch) |
+| Charger | State, allocated current, phases in use; **priority**, **charge now**, **excluded** |
+| Car | State of charge and where it came from, energy needed, expected finish, deadline; **target charge**, **ready by**, **assumed state of charge** |
+| Load | Shed |
+| Thermostat | Turned down, target to restore |
+
+The entities in **bold** are settings: dashboards and automations can change them, and a
+change applies at once and survives a restart. A value the settings form would refuse is
+refused here too, with the reason. If you later change the same value under **Configure** or
+**Reconfigure**, that newer value is used.
+
+- **Status** is one of: normal, limiting, shedding, over budget (nothing more can be reduced),
+  safe mode (the meter is lost; chargers drop to their minimum), dry run, or off.
+- **Headroom control** off lets go of everything: shed loads come back on, thermostats are
+  restored, paused chargers resume and get their maximum current.
+- **Charge now** ignores the car's plan and goes first, but still keeps to the hour budget.
+  It turns off when the cable is unplugged. **Excluded** leaves the charger alone.
+- **Assumed state of charge**: set it when the car reports nothing, for example from an
+  automation when you plug in.
+
+## The status card
+
+Headroom adds its card to your dashboards' resources by itself. Edit a dashboard, choose
+**Add card** and search for **Headroom**. Its editor has three settings: title, whether to
+show shed loads and thermostats, and whether to show the last action. The card follows the
+dashboard theme, light or dark, and your language (English or Norwegian). When another
+service changed a charger's limit in the last 24 hours, the charger's row says so.
+
+In YAML:
+
+```yaml
+type: custom:headroom-card
+title: Headroom
+show_shed: true
+show_last_action: true
+```
+
+### Dashboards kept in YAML
+
+If your dashboard resources are kept in YAML, Headroom cannot add the card itself and says so
+in the log. Add this line under `lovelace:` in `configuration.yaml` and restart:
+
+```yaml
+lovelace:
+  resources:
+    - url: /headroom/headroom-card.js
+      type: module
+```
+
+### Without the card
+
+Everything the card shows is in Headroom's entities, so built-in cards work too. An example,
+for a charger named Garage with the car Tesla and a load named Water heater (entity ids follow
+the names you gave, and the language Home Assistant had when the entities were made; check
+yours under **Settings > Entities**):
+
+```yaml
+type: vertical-stack
+cards:
+  - type: entities
+    title: Headroom
+    entities:
+      - sensor.headroom_status
+      - switch.headroom_headroom_control
+      - sensor.headroom_last_action
+  - type: gauge
+    entity: sensor.headroom_projected_hour_use
+    name: Projected this hour
+    min: 0
+    max: 10
+    needle: true
+    severity:
+      green: 0
+      yellow: 4
+      red: 5
+  - type: glance
+    entities:
+      - sensor.headroom_energy_this_hour
+      - sensor.headroom_effective_hour_budget
+      - sensor.headroom_hour_ends
+  - type: entities
+    title: Garage
+    entities:
+      - sensor.garage_state
+      - sensor.garage_allocated_current
+      - sensor.garage_phases_in_use
+      - switch.garage_charge_now
+  - type: entities
+    title: Tesla
+    entities:
+      - sensor.tesla_state_of_charge
+      - sensor.tesla_deadline
+      - sensor.tesla_expected_finish
+      - number.tesla_target_charge
+      - time.tesla_ready_by
+  - type: conditional
+    conditions:
+      - condition: state
+        entity: binary_sensor.water_heater_shed
+        state: "on"
+    card:
+      type: entities
+      entities:
+        - binary_sensor.water_heater_shed
+```
+
+## The log and diagnostics
+
+Every action is logged with its reason, for example "Garage reduced from 16 A to 10 A:
+projected 5.3 kWh against a budget of 5.0". The **last action** entity shows the latest, with
+the last ten in its attributes.
+
+When something looks wrong, open the Headroom integration, **⋮ > Download diagnostics**, and
+send the file. It holds the settings, the entities Headroom found for each charger, the last
+status, the reason log, and per charger every limit change Headroom did not make, with the
+time and what Headroom had sent. That last list shows another service changing the limits.

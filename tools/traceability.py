@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MUST = re.compile(r"\*\*([A-Z]\d+) \(must\)\*\*")
 RULE = re.compile(r"^- \*\*(R\d+)\*\*", re.MULTILINE)
 ID = re.compile(r"^[A-Z]\d+$")
+JS_TEST = re.compile(r"""^test\(["']([^"']+)["']""", re.MULTILINE)
 
 # Requirements each implementation step must have tests for (docs/Implementation.md).
 STEP_SCOPE: dict[int, set[str]] = {
@@ -120,6 +121,28 @@ STEP_SCOPE: dict[int, set[str]] = {
         "S10",
         "S11",
     },
+    # Step 3: the Home Assistant layer, tested inside Home Assistant (tests/homeassistant)
+    # and the status card in Node (tests/card).
+    3: {
+        "E1",
+        "E2",
+        "E3",
+        "E4",
+        "N2",
+        "N3",
+        "N4",
+        "N8",
+        "N9",
+        "D1",
+        "D2",
+        "D3",
+        "D4",
+        "D5",
+        "D6",
+        "D7",
+        "D8",
+        "D11",
+    },
 }
 
 
@@ -142,6 +165,13 @@ def tested_ids(tests_dir: Path) -> dict[str, list[str]]:
                 for token in node.name.split("_")[1:]:
                     if ID.match(token):
                         found.setdefault(token, []).append(node.name)
+    # The status card's tests (node:test): test("D3 D5 what it shows", ...).
+    for path in sorted(tests_dir.rglob("*.test.mjs")):
+        for name in JS_TEST.findall(path.read_text(encoding="utf-8")):
+            for token in name.split():
+                if not ID.match(token):
+                    break
+                found.setdefault(token, []).append(name)
     return found
 
 

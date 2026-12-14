@@ -353,7 +353,7 @@
         "name": "Effective hour budget"
       },
       "headroom": {
-        "name": "Headroom"
+        "name": "Headroom power"
       },
       "hour_ends": {
         "name": "Hour ends"

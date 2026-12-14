@@ -66,4 +66,5 @@ jobs:
       - uses: hacs/action@main
         with:
           category: integration
-          ignore: brands
+          # Repository topics are a GitHub setting, added at release (step 5).
+          ignore: brands topics

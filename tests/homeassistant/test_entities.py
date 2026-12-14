@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.headroom.diagnostics import async_get_config_entry_diagnostics
 
@@ -292,6 +293,30 @@ async def test_O12_N4_diagnostics_hold_the_reason_log_and_the_limit_changes_by_o
     import json
 
     json.dumps(data)  # The download must be JSON.
+
+
+async def test_O12_D5_the_charger_state_carries_its_car_and_the_latest_changes_by_others(
+    hass: HomeAssistant, meter: dict[str, str], easee_calls: Calls, freezer: FrozenDateTimeFactory
+) -> None:
+    entry = await _home(hass, meter, freezer)
+    charger = next(s.subentry_id for s in entry.subentries.values() if s.subentry_type == "charger")
+    car = next(s.subentry_id for s in entry.subentries.values() if s.subentry_type == "car")
+    state_id = _entity(hass, entry, "sensor", charger, "charger_state")
+    car_device = dr.async_get(hass).async_get_device(identifiers={("headroom", car)})
+    assert car_device is not None
+    attributes = hass.states.get(state_id).attributes  # type: ignore[union-attr]
+    assert attributes["car_device_id"] == car_device.id
+    assert attributes["limit_changes_by_others"] == []
+    # A minute later something else sets the limit to 11 A.
+    freezer.tick(timedelta(seconds=60))
+    limit = "sensor.garage_dynamic_charger_limit"
+    hass.states.async_set(limit, "11", hass.states.get(limit).attributes)  # type: ignore[union-attr]
+    for _ in range(2):
+        freezer.tick(timedelta(seconds=10))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+    (change,) = hass.states.get(state_id).attributes["limit_changes_by_others"]  # type: ignore[union-attr]
+    assert change["to_a"] == 11
 
 
 async def test_D4_over_budget_once_nothing_more_can_be_reduced_and_safe_mode(

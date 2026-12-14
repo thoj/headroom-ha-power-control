@@ -1,22 +1,15 @@
 {
   "domain": "headroom",
   "name": "Headroom",
-  "after_dependencies": [
-    "easee",
-    "lovelace"
-  ],
-  "codeowners": [
-    "@thoj"
-  ],
+  "after_dependencies": ["easee", "lovelace"],
+  "codeowners": ["@thoj"],
   "config_flow": true,
-  "dependencies": [
-    "http"
-  ],
+  "dependencies": ["http"],
   "documentation": "https://github.com/thoj/headroom-ha-power-control",
   "integration_type": "service",
   "iot_class": "calculated",
   "issue_tracker": "https://github.com/thoj/headroom-ha-power-control/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "0.0.1"
+  "version": "0.1.0"
 }

@@ -79,17 +79,19 @@ This step adds every remaining device, mode and safeguard to the control logic, 
 
 This step wraps the finished control logic in a Home Assistant integration without changing the logic itself.
 
-- [ ] Setup flow and options: global settings, chargers, cars, loads and thermostats, with entity pickers that filter by unit (E1 to E3).
-- [ ] The four Home Assistant implementations of the interfaces: meter entities, Easee actions, switches and climate entities.
-- [ ] The entities the addon creates, and the setting entities that dashboards and automations can change (E4).
-- [ ] Stored state across a restart (N3).
-- [ ] Dry-run mode and the advanced setting for window length (N8, N9).
-- [ ] The reason log and the notifications (N4).
-- [ ] The status card, served and registered by the integration, with its visual editor (D1 to D11).
-- [ ] English and Norwegian texts (N7).
-- [ ] Tests inside the Home Assistant test framework, level 3 in the Testing tab.
+- [x] Setup flow and options: global settings, chargers, cars, loads and thermostats, with entity pickers that filter by unit (E1 to E3).
+- [x] The four Home Assistant implementations of the interfaces: meter entities, Easee actions, switches and climate entities.
+- [x] The entities the addon creates, and the setting entities that dashboards and automations can change (E4).
+- [x] Stored state across a restart (N3).
+- [x] Dry-run mode and the advanced setting for window length (N8, N9).
+- [x] The reason log and the notifications (N4).
+- [x] The status card, served and registered by the integration, with its visual editor (D1 to D11).
+- [x] English and Norwegian texts (N7).
+- [x] Tests inside the Home Assistant test framework, level 3 in the Testing tab.
 
 **Gate:** the level 3 tests pass, and the hassfest and HACS checks pass.
+
+Done in December 2026: 51 tests inside Home Assistant (tests/homeassistant) and 12 for the card in Node (tests/card), all in CI with hassfest and HACS. The HACS check skips repository topics, which are set at release (step 5). The card has not yet been seen in a real browser; step 4 does that. How to set up and use the integration is in the [user guide](user-guide.md).
 
 ## Step 4: Home Assistant in Docker
 

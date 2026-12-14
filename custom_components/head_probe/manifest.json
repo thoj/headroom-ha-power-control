@@ -8,6 +8,7 @@
   "documentation": "https://github.com/thoj/headroom-ha-power-control/tree/main/custom_components/head_probe",
   "integration_type": "service",
   "iot_class": "calculated",
+  "issue_tracker": "https://github.com/thoj/headroom-ha-power-control/issues",
   "requirements": [],
   "version": "0.0.8"
 }

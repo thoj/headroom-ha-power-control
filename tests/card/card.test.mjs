@@ -1,7 +1,7 @@
 // The status card draws what Headroom's entities say (D3 to D7). Run: node --test tests/card/*.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { esc, findEntities, model, render, texts } from "../../custom_components/headroom/frontend/headroom-card.js";
+import { STYLE, esc, findEntities, model, render, texts } from "../../custom_components/headroom/frontend/headroom-card.js";
 
 const NOW = new Date("2026-01-15T17:38:00Z");
 
@@ -180,4 +180,41 @@ test("with no Headroom entities the card says so", () => {
   const h = { entities: {}, states: {}, locale: { language: "en" } };
   assert.equal(model(h, {}, NOW), null);
   assert.match(render(null, texts(h)), /Headroom is not set up/);
+});
+
+test("D8 colours come from the dashboard theme, and nothing is wider than a phone", () => {
+  // Every colour is a theme variable; a hex value only as a variable's fallback.
+  const withoutFallbacks = STYLE.replace(/var\([^()]*(\([^()]*\))?[^()]*\)/g, "");
+  assert.doesNotMatch(withoutFallbacks, /#[0-9a-f]{3,8}\b/i);
+  assert.match(STYLE, /var\(--primary-text-color\)/);
+  assert.match(STYLE, /var\(--divider-color\)/);
+  // No fixed width above a button's: the card fills what the dashboard gives it.
+  for (const [, px] of STYLE.matchAll(/(?<![-\w])width:\s*(\d+)px/g)) {
+    assert.ok(Number(px) <= 52, `fixed width ${px}px`);
+  }
+  const html = render(model(hass(), {}, NOW), texts(hass()));
+  assert.doesNotMatch(html, /#[0-9a-f]{6}/i);
+});
+
+test("O12 a limit set by another service in the last 24 hours shows on the charger", () => {
+  const change = (at) => ({ at, from_a: 10, to_a: 13, sent_a: 10, status: "charging" });
+  const recent = hass({
+    extra: {
+      "sensor.garage_state": {
+        state: "charging",
+        attributes: { car_device_id: "tesla", limit_changes_by_others: [change("2026-01-15T17:20:00+00:00")] },
+      },
+    },
+  });
+  assert.match(render(model(recent, {}, NOW), texts(recent)), /class="line warning">Limit set to 13 A by another service at 17:20</);
+  const old = hass({
+    extra: {
+      "sensor.garage_state": {
+        state: "charging",
+        attributes: { car_device_id: "tesla", limit_changes_by_others: [change("2026-01-14T17:20:00+00:00")] },
+      },
+    },
+  });
+  assert.equal(model(old, {}, NOW).chargers[1].othersLine, null);
+  assert.equal(model(hass(), {}, NOW).chargers[1].othersLine, null);
 });

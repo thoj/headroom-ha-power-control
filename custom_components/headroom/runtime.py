@@ -201,6 +201,13 @@ class HeadroomRuntime:
         device = dr.async_get(self.hass).async_get_device(identifiers={(DOMAIN, car_id)})
         return None if device is None else device.id
 
+    def limit_changes(self, charger_id: str, kept: int = 5) -> list[dict[str, Any]]:
+        """O12: the latest limit changes another service made, newest first, for the card."""
+        charger = self.state.chargers.get(charger_id)
+        if charger is None:
+            return []
+        return [c.to_dict() for c in reversed(charger.limit_changes[-kept:])]
+
     @property
     def status_word(self) -> str:
         """D4: off, dry run, safe mode, over budget, shedding, limiting or normal."""

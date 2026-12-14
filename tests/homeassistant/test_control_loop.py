@@ -346,3 +346,24 @@ async def test_E1_settings_that_do_not_fit_together_stop_the_setup_with_the_core
     assert not await hass.config_entries.async_setup(entry.entry_id)
     assert entry.state is ConfigEntryState.SETUP_ERROR
     assert "rising" in (entry.reason or "")
+
+
+async def test_U6_U8_the_safety_net_is_renewed_before_its_time_to_live_runs_out(
+    hass: HomeAssistant, meter: dict[str, str], easee_calls: Calls, freezer: FrozenDateTimeFactory
+) -> None:
+    freezer.move_to(_at(17, 30))
+    device_id = add_easee_charger(hass, "Garage", "EH000001", circuit=("522981", 20.0))
+    entry = headroom_entry(hass, meter, [subentry("charger", "Garage", charger_data(device_id))])
+    await _load(hass, entry)
+
+    def nets() -> list[dict[str, Any]]:
+        return [d for s, d in easee_calls if s == "set_circuit_dynamic_limit"]
+
+    assert [d["time_to_live"] for d in nets()] == [15]  # minutes
+    for _ in range(6 * 14):  # 14 minutes in 10 s steps, inside the hour
+        freezer.tick(timedelta(seconds=10))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+    renewed = nets()
+    assert len(renewed) == 2
+    assert renewed[1]["time_to_live"] == 15

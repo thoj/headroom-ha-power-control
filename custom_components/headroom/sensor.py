@@ -158,7 +158,10 @@ CHARGER_SENSORS = (
         device_class=SensorDeviceClass.ENUM,
         options=CHARGER_STATES,
         value=_view("chargers", lambda v: v.state),
-        attributes=lambda rt, item: {"car_device_id": rt.car_device_id(item)},
+        attributes=lambda rt, item: {
+            "car_device_id": rt.car_device_id(item),
+            "limit_changes_by_others": rt.limit_changes(item),
+        },
     ),
     HeadroomSensorDescription(
         key="allocated_current",

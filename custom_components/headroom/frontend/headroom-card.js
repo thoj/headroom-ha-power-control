@@ -27,6 +27,7 @@ const TEXT = {
     ready_by: (t) => `ready by ${t}`,
     turned_off: "off",
     back_to: (t) => `down, back to ${t} °C`,
+    changed_by_others: (a, t) => `Limit set to ${a} A by another service at ${t}`,
     not_found: "Headroom is not set up, or its entities are not loaded yet.",
     bar: (u, p, b) => `${u} kWh used and ${p} kWh projected, against a budget of ${b} kWh`,
     title: "Title",
@@ -52,6 +53,7 @@ const TEXT = {
     ready_by: (t) => `klar ${t}`,
     turned_off: "av",
     back_to: (t) => `senket, tilbake til ${t} °C`,
+    changed_by_others: (a, t) => `Grensen satt til ${a} A av en annen tjeneste kl. ${t}`,
     not_found: "Headroom er ikke satt opp, eller entitetene er ikke lastet ennå.",
     bar: (u, p, b) => `${u} kWh brukt og ${p} kWh forventet, mot et budsjett på ${b} kWh`,
     title: "Tittel",
@@ -70,6 +72,9 @@ const STATUS_COLOR = {
   dry_run: "--info-color",
   off: "--disabled-color",
 };
+// O12: a limit change by another service is shown this long.
+const OTHERS_SHOWN_MS = 24 * 3600 * 1000;
+
 const DEADLINE_COLOR = {
   on_track: "--info-color",
   at_risk: "--warning-color",
@@ -185,6 +190,12 @@ export function model(hass, config = {}, now = new Date()) {
           if (readyBy) carLine += ` · ${t.ready_by(clock(hass, readyBy))}`;
         }
       }
+      const change = stateObj?.attributes?.limit_changes_by_others?.[0];
+      const changedAt = change ? new Date(change.at).getTime() : NaN;
+      const othersLine =
+        now.getTime() - changedAt <= OTHERS_SHOWN_MS
+          ? t.changed_by_others(change.to_a, clock(hass, change.at))
+          : null;
       const amps = num(hass, keys.allocated_current);
       const phases = num(hass, keys.phases);
       chargers.push({
@@ -198,6 +209,7 @@ export function model(hass, config = {}, now = new Date()) {
           .filter(Boolean)
           .join(" · "),
         carLine,
+        othersLine,
         deadline: deadline && deadline !== "no_plan" ? deadline : null,
         deadlineText: deadline && deadline !== "no_plan" ? formatted(hass, car.deadline) : null,
         chargeNow: keys.charge_now
@@ -278,6 +290,7 @@ export function render(m, t) {
           }</div>
           <div class="line">${esc(c.line)}</div>
           ${c.carLine ? `<div class="line secondary">${esc(c.carLine)}</div>` : ""}
+          ${c.othersLine ? `<div class="line warning">${esc(c.othersLine)}</div>` : ""}
         </div>
         ${
           c.chargeNow
@@ -333,7 +346,7 @@ export function render(m, t) {
     </ha-card>`;
 }
 
-const STYLE = `
+export const STYLE = `
   :host { display: block; }
   .card { padding: 16px; display: flex; flex-direction: column; gap: 16px;
     color: var(--primary-text-color); font-family: var(--ha-font-family-body, inherit); }
@@ -367,6 +380,7 @@ const STYLE = `
   .info { flex-grow: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
   .name { font-size: 16px; line-height: 24px; font-weight: 600; display: flex; align-items: center; flex-wrap: wrap; }
   .line { font-size: 14px; line-height: 20px; }
+  .line.warning { color: var(--warning-color); }
   button { font-family: inherit; cursor: pointer; }
   .action { flex-shrink: 0; min-height: 44px; padding: 0 14px; border-radius: 8px; font-size: 14px;
     font-weight: 500; border: 1px solid var(--primary-color); color: var(--primary-color);
