@@ -131,16 +131,16 @@ async def test_E1_only_one_headroom_entry(hass: HomeAssistant, entry: MockConfig
     assert result["reason"] == "single_instance_allowed"
 
 
-async def test_N8_N9_options_add_dry_run_and_in_advanced_mode_the_window(
+async def test_N8_N9_options_add_dry_run_and_the_window_in_a_collapsed_section(
     hass: HomeAssistant, entry: MockConfigEntry
 ) -> None:
     result = await hass.config_entries.options.async_init(entry.entry_id)
-    assert "dry_run" in schema_keys(result)
-    assert "window_minutes" not in schema_keys(result)
-    result = await hass.config_entries.options.async_init(
-        entry.entry_id, context={"show_advanced_options": True}
-    )
-    assert "window_minutes" in schema_keys(result)
+    keys = schema_keys(result)
+    assert "dry_run" in keys
+    assert "window_minutes" not in keys  # Not among the everyday settings ...
+    advanced = next(v for k, v in result["data_schema"].schema.items() if str(k) == "advanced")
+    assert advanced.options == {"collapsed": True}  # ... but folded away (N9).
+    assert [str(k) for k in advanced.schema.schema] == ["window_minutes"]
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
         {
@@ -153,7 +153,7 @@ async def test_N8_N9_options_add_dry_run_and_in_advanced_mode_the_window(
             "shed_after_pause": False,
             "at_risk_first": True,
             "safety_net": True,
-            "window_minutes": 7,
+            "advanced": {"window_minutes": 7},
         },
     )
     assert result["type"] is FlowResultType.FORM  # 7 minutes do not divide a day
@@ -170,25 +170,29 @@ async def test_N8_N9_options_add_dry_run_and_in_advanced_mode_the_window(
             "shed_after_pause": False,
             "at_risk_first": True,
             "safety_net": True,
-            "window_minutes": 2,
+            "advanced": {"window_minutes": 2},
         },
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert entry.options["window_minutes"] == 2
+    assert "advanced" not in entry.options  # Stored flat, as before.
     assert entry.options["dry_run"] is True
     assert entry.options["budget_mode"] == "dynamic"
 
 
-async def test_N9_a_plain_options_save_keeps_the_advanced_window(
+async def test_N9_the_form_shows_the_current_window_and_a_save_without_it_keeps_it(
     hass: HomeAssistant, entry: MockConfigEntry
 ) -> None:
     hass.config_entries.async_update_entry(entry, options=entry.options | {"window_minutes": 2})
     result = await hass.config_entries.options.async_init(entry.entry_id)
+    advanced = next(v for k, v in result["data_schema"].schema.items() if str(k) == "advanced")
+    (window,) = advanced.schema.schema
+    assert window.description == {"suggested_value": 2}
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
         {
             "power_entity": "sensor.ams_p",
-            "hour_budget_kwh": 5.0,
+            "hour_budget_kwh": 4.0,
             "budget_mode": "static",
             "safety_margin_kwh": 0.3,
             "tariff_steps_kwh": "2, 5, 10",

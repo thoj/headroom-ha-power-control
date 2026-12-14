@@ -59,8 +59,7 @@
           "shed_after_pause": "Koble ut laster først etter at laderne er satt på pause",
           "at_risk_first": "Biler som kan bli for sent ferdige, går først",
           "safety_net": "Sikkerhetsnett for kursen",
-          "offline_limit_a": "Grense når frakoblet (valgfritt)",
-          "window_minutes": "Budsjettvindu"
+          "offline_limit_a": "Grense når frakoblet (valgfritt)"
         },
         "data_description": {
           "power_entity": "Måleren sin importeffekt, i W eller kW.",
@@ -74,8 +73,19 @@
           "notify_target": "En varslingshandling for advarsler, for eksempel notify.mobile_app_telefon.",
           "dry_run": "Beregner og logger alle handlinger, men sender ingenting.",
           "safety_net": "Sender kursgrensen med levetid, slik at laderne faller tilbake til grensen for frakoblet hvis Headroom stopper.",
-          "offline_limit_a": "Strømmen en lader faller tilbake til når Headroom stopper. Tom bruker ladernes minimum.",
-          "window_minutes": "Lengden på budsjettvinduet. Bare for testing: et vanlig hjem bruker 60 minutter."
+          "offline_limit_a": "Strømmen en lader faller tilbake til når Headroom stopper. Tom bruker ladernes minimum."
+        },
+        "sections": {
+          "advanced": {
+            "name": "Avansert",
+            "description": "Bare for testing mot en test-Home Assistant. La det stå som det er i et vanlig hjem.",
+            "data": {
+              "window_minutes": "Budsjettvindu"
+            },
+            "data_description": {
+              "window_minutes": "Lengden på budsjettvinduet. Et vanlig hjem bruker 60 minutter; tester bruker 2."
+            }
+          }
         }
       }
     },

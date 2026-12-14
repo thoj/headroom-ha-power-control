@@ -59,8 +59,7 @@
           "shed_after_pause": "Shed loads only after chargers are paused",
           "at_risk_first": "Cars that may miss their deadline go first",
           "safety_net": "Circuit safety net",
-          "offline_limit_a": "Offline limit (optional)",
-          "window_minutes": "Budget window"
+          "offline_limit_a": "Offline limit (optional)"
         },
         "data_description": {
           "power_entity": "The meter's import power, in W or kW.",
@@ -74,8 +73,19 @@
           "notify_target": "A notify action for warnings, for example notify.mobile_app_phone.",
           "dry_run": "Calculates and logs every action, but sends nothing.",
           "safety_net": "Sends the circuit limit with a time to live, so the chargers fall back to the offline limit if Headroom stops.",
-          "offline_limit_a": "The current a charger falls back to when Headroom stops. Empty uses the chargers' minimum.",
-          "window_minutes": "The length of the budget window. Only for tests: a real home uses 60 minutes."
+          "offline_limit_a": "The current a charger falls back to when Headroom stops. Empty uses the chargers' minimum."
+        },
+        "sections": {
+          "advanced": {
+            "name": "Advanced",
+            "description": "Only for tests against a test Home Assistant. Leave as it is in a real home.",
+            "data": {
+              "window_minutes": "Budget window"
+            },
+            "data_description": {
+              "window_minutes": "The length of the budget window. A real home uses 60 minutes; tests use 2."
+            }
+          }
         }
       }
     },

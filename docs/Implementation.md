@@ -105,7 +105,7 @@ This step proves the addon on a real, untouched Home Assistant, with a stand-in 
 
 **Gate:** the level 4 tests pass on the stable version and on the beta.
 
-Level 4 found four things the lower levels could not: Home Assistant 2026.12 deprecates two calls Headroom made (`via_device` in device info, now linked through the device registry; `show_advanced_options`, still used for the window setting), a circuit was named by its Easee id in the log, and the stand-in had to keep its limits through a restart as a real charger does.
+Level 4 found four things the lower levels could not: Home Assistant 2026.12 deprecates two calls Headroom made (`via_device` in device info, now linked through the device registry; `show_advanced_options`, replaced by a collapsed section for the window setting), a circuit was named by its Easee id in the log, and the stand-in had to keep its limits through a restart as a real charger does.
 
 ## Step 5: real home and release
 

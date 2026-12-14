@@ -72,7 +72,7 @@ def setup_headroom(ha: Instance) -> str:
     result = ha.flow("headroom", settings())
     assert result["type"] == "create_entry", result
     entry_id = result["result"]["entry_id"]
-    ha.options_flow(entry_id, settings(window_minutes=WINDOW_MIN), advanced=True)
+    ha.options_flow(entry_id, settings(advanced={"window_minutes": WINDOW_MIN}))
     wait_for(lambda: ha.entries("headroom")[0]["state"] == "loaded", 30, "Headroom to reload")
     device_id = template(ha, "{{ device_id('sensor.garage_status') }}")
     result = ha.subentry_flow(

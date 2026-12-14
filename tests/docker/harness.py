@@ -200,25 +200,19 @@ class Instance:
 
     # ------------------------------------------------------------------ config flows
 
-    def flow(self, handler: str, *steps: dict[str, Any], advanced: bool = False) -> dict[str, Any]:
+    def flow(self, handler: str, *steps: dict[str, Any]) -> dict[str, Any]:
         """Run a config flow step by step, as the UI does. Returns the last result."""
-        result = self.post(
-            "/api/config/config_entries/flow",
-            {"handler": handler, "show_advanced_options": advanced},
-        )
+        result = self.post("/api/config/config_entries/flow", {"handler": handler})
         return self._steps("/api/config/config_entries/flow", result, steps)
 
-    def options_flow(self, entry_id: str, *steps: dict[str, Any], advanced: bool = False) -> Any:
-        result = self.post(
-            "/api/config/config_entries/options/flow",
-            {"handler": entry_id, "show_advanced_options": advanced},
-        )
+    def options_flow(self, entry_id: str, *steps: dict[str, Any]) -> Any:
+        result = self.post("/api/config/config_entries/options/flow", {"handler": entry_id})
         return self._steps("/api/config/config_entries/options/flow", result, steps)
 
     def subentry_flow(self, entry_id: str, kind: str, *steps: dict[str, Any]) -> Any:
         result = self.post(
             "/api/config/config_entries/subentries/flow",
-            {"handler": [entry_id, kind], "show_advanced_options": False},
+            {"handler": [entry_id, kind]},
         )
         return self._steps("/api/config/config_entries/subentries/flow", result, steps)
 

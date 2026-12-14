@@ -72,10 +72,11 @@ def test_E1_E2_M1_set_up_through_the_api_with_the_meter_from_mqtt(home: Home) ->
 def test_K3_U3_a_reduction_reaches_the_charger_within_15_seconds(home: Home) -> None:
     before = home.number("sensor.garage_dynamic_charger_limit")
     assert before is not None and before >= 10
-    # Early in a window, so 12 kW plus the charger's 6.4 kW projects over the budget at once.
-    # Late in one the budget has room left, and holding back is right (B3).
+    # 16 kW of house alone is over the 15 kW average, so the projection goes over the budget
+    # at once, whatever the charger draws. Early in a window, since late in one the budget can
+    # still have room left, and holding back is then right (B3).
     wait_for(lambda: _window_left_s(home) > 100, 130, "the start of a window")
-    overloaded = home.reader.set_house(12000.0)
+    overloaded = home.reader.set_house(16000.0)
     lower = wait_for(lambda: _reductions(home, overloaded, before), 20, "a reduction", interval=0.2)
     took = (lower[0] - overloaded).total_seconds()
     assert took <= 15, f"the reduction took {took:.1f} s"
@@ -132,3 +133,13 @@ def test_U6_U7_the_circuit_falls_to_its_offline_limit_when_headroom_stops(home: 
     assert time.monotonic() - stopped <= 35  # 15 minutes of 2 s, after the last renewal.
     assert circuit["attributes"]["currents"] == [6, 6, 6]  # U7: the chargers' minimum.
     wait_for(lambda: (home.number("sensor.garage_current") or 99) <= 6, 15, "the charger at 6 A")
+
+
+def test_N5_home_assistant_reports_nothing_deprecated_in_headroom(ha: Instance) -> None:
+    """Home Assistant warns of calls it will remove; level 4 runs the newest releases."""
+    lines = [
+        line
+        for line in ha.logs().splitlines()
+        if "headroom" in line.lower() and "deprecat" in line.lower()
+    ]
+    assert lines == []

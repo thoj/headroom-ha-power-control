@@ -56,7 +56,7 @@ anything to chargers, loads or thermostats. Notifications are still sent. The st
 
 ### Advanced: budget window
 
-With **Advanced mode** on in your user profile, **Configure** also shows the budget window
+At the bottom of **Configure**, the folded **Advanced** section holds the budget window
 length. Leave it at 60 minutes; shorter windows are for tests only.
 
 ## Entities

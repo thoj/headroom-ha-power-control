@@ -21,12 +21,14 @@ from homeassistant.config_entries import (
     SubentryFlowResult,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.data_entry_flow import section
 from homeassistant.helpers import selector as sel
 
 from .config import Item, budget_config, control_config, next_number
 from .const import (
     BUDGET_DYNAMIC,
     BUDGET_STATIC,
+    CONF_ADVANCED,
     CONF_ASSUMED_SOC,
     CONF_AT_RISK_FIRST,
     CONF_BUDGET_MODE,
@@ -160,7 +162,7 @@ def _clean(user_input: Mapping[str, Any]) -> dict[str, Any]:
 # ---------------------------------------------------------------- global settings
 
 
-def _settings_schema(hass: HomeAssistant, advanced: bool, options: bool) -> vol.Schema:
+def _settings_schema(hass: HomeAssistant, options: bool) -> vol.Schema:
     fields: dict[Any, Any] = {
         vol.Required(CONF_POWER): _entity_picker(hass, POWER_UNITS, "power"),
         vol.Optional(CONF_HOUR): _entity_picker(hass, ENERGY_UNITS, "energy"),
@@ -190,9 +192,17 @@ def _settings_schema(hass: HomeAssistant, advanced: bool, options: bool) -> vol.
             vol.Required(CONF_SAFETY_NET, default=True): sel.BooleanSelector(),
             vol.Optional(CONF_OFFLINE_LIMIT): _number(6, 32, 1, "A"),
         }
-    if advanced:  # N9: a short window for tests against a real instance.
-        fields[vol.Required(CONF_WINDOW_MIN, default=DEFAULT_WINDOW_MIN)] = _number(
-            1, 1440, 1, "min"
+        # N9: a short window for tests against a real instance, folded away from everyone
+        # else. A section, since Home Assistant drops show_advanced_options in 2027.6.
+        fields[vol.Optional(CONF_ADVANCED)] = section(
+            vol.Schema(
+                {
+                    vol.Required(CONF_WINDOW_MIN, default=DEFAULT_WINDOW_MIN): _number(
+                        1, 1440, 1, "min"
+                    )
+                }
+            ),
+            {"collapsed": True},
         )
     return vol.Schema(fields)
 
@@ -233,7 +243,7 @@ class HeadroomConfigFlow(ConfigFlow, domain=DOMAIN):
             errors, message = _check_settings(self.hass, settings)
             if not errors:
                 return self.async_create_entry(title="Headroom", data={}, options=settings)
-        schema = _settings_schema(self.hass, advanced=False, options=False)
+        schema = _settings_schema(self.hass, options=False)
         return self.async_show_form(
             step_id="user",
             data_schema=self.add_suggested_values_to_schema(schema, user_input or {}),
@@ -262,25 +272,30 @@ class HeadroomConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class HeadroomOptionsFlow(OptionsFlow):
-    """Every global setting, plus dry run (N8) and, in advanced mode, the window (N9)."""
+    """Every global setting, plus dry run (N8) and, folded away, the window (N9)."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Edit the global settings. Saving reloads the entry (its update listener)."""
         errors: dict[str, str] = {}
         message = ""
-        advanced = self.show_advanced_options
         current = dict(self.config_entry.options)
         if user_input is not None:
-            settings = _clean(user_input)
-            if not advanced and CONF_WINDOW_MIN in current:
-                settings[CONF_WINDOW_MIN] = current[CONF_WINDOW_MIN]  # Kept, not shown.
+            settings = _clean({k: v for k, v in user_input.items() if k != CONF_ADVANCED})
+            if CONF_ADVANCED in user_input:
+                settings |= _clean(user_input[CONF_ADVANCED])
+            elif CONF_WINDOW_MIN in current:
+                settings[CONF_WINDOW_MIN] = current[CONF_WINDOW_MIN]  # Not sent: kept.
             errors, message = _check_settings(self.hass, settings)
             if not errors:
                 return self.async_create_entry(data=settings)
-        schema = _settings_schema(self.hass, advanced=advanced, options=True)
+        schema = _settings_schema(self.hass, options=True)
+        shown = user_input or {
+            **current,
+            CONF_ADVANCED: {CONF_WINDOW_MIN: current.get(CONF_WINDOW_MIN, DEFAULT_WINDOW_MIN)},
+        }
         return self.async_show_form(
             step_id="init",
-            data_schema=self.add_suggested_values_to_schema(schema, user_input or current),
+            data_schema=self.add_suggested_values_to_schema(schema, shown),
             errors=errors,
             description_placeholders={"steps": DEFAULT_TARIFF_STEPS_TEXT, "error": message},
         )
