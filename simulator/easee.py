@@ -116,7 +116,8 @@ class SimEaseeCharger:
         if self.car.full:
             return ChargerStatus.DONE
         if self.paused:
-            return ChargerStatus.PAUSED
+            # Easee has no paused status; after a pause it reports awaiting start.
+            return ChargerStatus.CONNECTED
         if self.current_a() > 0:
             return ChargerStatus.CHARGING
         return ChargerStatus.CONNECTED

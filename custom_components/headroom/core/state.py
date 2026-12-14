@@ -106,6 +106,47 @@ class CarState:
 
 
 @dataclass
+class ShedState:
+    """What the controller remembers about one load or thermostat (L8, T10).
+
+    ``shed`` is set while the addon has the load turned off or the thermostat turned down.
+    ``stored_target_c`` is the target the thermostat had, and gets back exactly (T3);
+    ``set_target_c`` the one the addon set, so a change by a person shows (T9).
+    """
+
+    shed: bool = False
+    shed_at: datetime | None = None
+    stored_target_c: float | None = None
+    set_target_c: float | None = None
+    protected_until: datetime | None = None
+    hands_off_until: datetime | None = None
+    restore_since: datetime | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "shed": self.shed,
+            "shed_at": _iso(self.shed_at),
+            "stored_target_c": self.stored_target_c,
+            "set_target_c": self.set_target_c,
+            "protected_until": _iso(self.protected_until),
+            "hands_off_until": _iso(self.hands_off_until),
+            "restore_since": _iso(self.restore_since),
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> ShedState:
+        return cls(
+            shed=bool(data.get("shed", False)),
+            shed_at=_dt(data.get("shed_at")),
+            stored_target_c=data.get("stored_target_c"),
+            set_target_c=data.get("set_target_c"),
+            protected_until=_dt(data.get("protected_until")),
+            hands_off_until=_dt(data.get("hands_off_until")),
+            restore_since=_dt(data.get("restore_since")),
+        )
+
+
+@dataclass
 class ControlState:
     """Everything the controller remembers between steps.
 
@@ -133,13 +174,20 @@ class ControlState:
     last_reason: str | None = None
     chargers: dict[str, ChargerState] = field(default_factory=dict)
     cars: dict[str, CarState] = field(default_factory=dict)
+    shed: dict[str, ShedState] = field(default_factory=dict)
+    nothing_left_window: datetime | None = None
 
     def copy(self) -> ControlState:
         """A copy safe to change without touching this one. Cheap: tuples are shared."""
         clone = copy.copy(self)  # Faster than dataclasses.replace, which runs every step.
         clone.chargers = {k: copy.copy(v) for k, v in self.chargers.items()}
         clone.cars = {k: copy.copy(v) for k, v in self.cars.items()}
+        clone.shed = {k: copy.copy(v) for k, v in self.shed.items()}
         return clone
+
+    def item(self, item_id: str) -> ShedState:
+        """The state for one load or thermostat, created on first use."""
+        return self.shed.setdefault(item_id, ShedState())
 
     def car(self, car_id: str) -> CarState:
         """The state for one car, created on first use."""
@@ -167,6 +215,8 @@ class ControlState:
             "last_reason": self.last_reason,
             "chargers": {k: v.to_dict() for k, v in self.chargers.items()},
             "cars": {k: v.to_dict() for k, v in self.cars.items()},
+            "shed": {k: v.to_dict() for k, v in self.shed.items()},
+            "nothing_left_window": _iso(self.nothing_left_window),
         }
 
     @classmethod
@@ -190,4 +240,6 @@ class ControlState:
             last_reason=data.get("last_reason"),
             chargers={k: ChargerState.from_dict(v) for k, v in data.get("chargers", {}).items()},
             cars={k: CarState.from_dict(v) for k, v in data.get("cars", {}).items()},
+            shed={k: ShedState.from_dict(v) for k, v in data.get("shed", {}).items()},
+            nothing_left_window=_dt(data.get("nothing_left_window")),
         )

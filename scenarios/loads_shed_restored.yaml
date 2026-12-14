@@ -1,0 +1,30 @@
+# An evening peak leaves no room for two loads. The charger is reduced to its minimum
+# first, then the water heater (shed order 1) and the floor heating (2) are turned off in
+# that order. After 60 minutes the water heater must come back on and stays on for 15,
+# so the charger pauses instead. After the peak the floor heating comes back first.
+# Covers L3, L4 and L5.
+name: loads shed and restored
+start: "2026-01-15T17:00:00"
+end: "21:00"
+hour_budget_kwh: 10
+house_base_w: 2000
+chargers:
+  - name: garage
+    car: {capacity_kwh: 60, charge: 50, target: 80, ready_by: "07:00"}
+loads:
+  - name: water heater
+    rated_w: 2000
+    shed_order: 1
+  - name: floor heating
+    rated_w: 1500
+    shed_order: 2
+    max_off_minutes: 90
+events:
+  - at: "17:30"
+    house_load_w: 4500
+    for_minutes: 75
+expect:
+  hours_over_budget: 0
+  shed_order_kept: true
+  min_sheds: 2
+  nothing_off_at_end: true

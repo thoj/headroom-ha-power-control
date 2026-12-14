@@ -123,3 +123,36 @@ def test_S12_car_waits_for_not_before() -> None:
 def test_S9_S11_will_miss_notifies_once() -> None:
     result = _run("will_miss")
     assert len(result.recorder.notifications) == 1
+
+
+def test_L3_L4_L5_loads_shed_in_order_and_restored() -> None:
+    result = _run("loads_shed_restored")
+    reasons = [c.reason for _, c in result.recorder.shed_sent]
+    assert any("turned back on: off for 60 min, its maximum" in r for r in reasons)
+    assert result.recorder.minutes_off["water_heater"] <= 61
+
+
+def test_T2_T3_T7_thermostats_turned_down_and_restored_exactly() -> None:
+    result = _run("thermostat_turned_down")
+    reasons = [c.reason for _, c in result.recorder.shed_sent]
+    assert "living room turned down from 21.0 to 18.0" in reasons[0]
+    assert any("bedroom turned down from 20.0 to 17.0" in r for r in reasons)  # setback
+    assert any("below 20.5" in r for r in reasons)
+
+
+def test_house_load_alone_over_budget_notifies_once_an_hour() -> None:
+    result = _run("house_alone")
+    assert result.figures.hours_over_budget > 0
+
+
+def test_L6_L7_T9_a_person_interferes() -> None:
+    result = _run("person_interferes")
+    assert not any(c.reason.startswith("sauna") for _, c in result.recorder.shed_sent)
+
+
+def test_K9_charger_paused_before_load_shed() -> None:
+    _run("shed_after_pause")
+
+
+def test_N3_L8_T10_restart_in_the_middle_of_an_hour() -> None:
+    _run("restart_mid_hour")

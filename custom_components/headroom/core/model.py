@@ -14,11 +14,18 @@ from enum import StrEnum
 from .const import (
     DEFAULT_ASSUMED_SOC_PCT,
     DEFAULT_EFFICIENCY,
+    DEFAULT_LOAD_MAX_OFF,
+    DEFAULT_LOAD_MIN_OFF,
+    DEFAULT_LOAD_MIN_ON,
+    DEFAULT_LOWEST_ROOM_C,
     DEFAULT_MAX_CURRENT_A,
+    DEFAULT_MAX_DOWN,
+    DEFAULT_MIN_NORMAL,
     DEFAULT_MIN_UPDATE_INTERVAL,
     DEFAULT_READY_BY,
     DEFAULT_SAFETY_MARGIN_KWH,
     DEFAULT_TARGET_SOC_PCT,
+    DEFAULT_TURN_DOWN_C,
     DEFAULT_WINDOW,
     INCREASE_HOLD,
     MAX_CURRENT_A,
@@ -164,6 +171,56 @@ class CarConfig:
 
 
 @dataclass(frozen=True)
+class LoadConfig:
+    """One sheddable switch (requirements, load settings table).
+
+    ``shed_order`` is shared with thermostats (T5): 1 is shed first.
+    """
+
+    id: str
+    name: str
+    rated_power_w: float
+    shed_order: int = 1
+    min_off: timedelta = DEFAULT_LOAD_MIN_OFF
+    max_off: timedelta = DEFAULT_LOAD_MAX_OFF
+    min_on: timedelta = DEFAULT_LOAD_MIN_ON
+
+    def __post_init__(self) -> None:
+        if self.rated_power_w <= 0:
+            raise ValueError(f"{self.name}: rated power must be above 0 W")
+        if self.shed_order < 1:
+            raise ValueError(f"{self.name}: shed order starts at 1")
+        if not timedelta(0) <= self.min_off <= self.max_off:
+            raise ValueError(f"{self.name}: minimum off time is above the maximum")
+
+
+@dataclass(frozen=True)
+class ThermostatConfig:
+    """One thermostat in heating mode (requirements, thermostat settings table).
+
+    Turned down by ``turn_down_c`` degrees, or to ``setback_c`` when that is set (T2).
+    """
+
+    id: str
+    name: str
+    rated_power_w: float
+    shed_order: int = 1
+    turn_down_c: float = DEFAULT_TURN_DOWN_C
+    setback_c: float | None = None
+    lowest_room_c: float = DEFAULT_LOWEST_ROOM_C
+    max_down: timedelta = DEFAULT_MAX_DOWN
+    min_normal: timedelta = DEFAULT_MIN_NORMAL
+
+    def __post_init__(self) -> None:
+        if self.rated_power_w <= 0:
+            raise ValueError(f"{self.name}: rated power must be above 0 W")
+        if self.shed_order < 1:
+            raise ValueError(f"{self.name}: shed order starts at 1")
+        if not 1 <= self.turn_down_c <= 10:
+            raise ValueError(f"{self.name}: turn down by 1 to 10 °C")
+
+
+@dataclass(frozen=True)
 class ControlConfig:
     """Everything the controller needs to know about the install."""
 
@@ -172,6 +229,9 @@ class ControlConfig:
     circuits: tuple[CircuitConfig, ...] = ()
     cars: tuple[CarConfig, ...] = ()
     at_risk_first: bool = True  # S10, can be turned off.
+    loads: tuple[LoadConfig, ...] = ()
+    thermostats: tuple[ThermostatConfig, ...] = ()
+    shed_after_pause: bool = False  # K9: shed loads only after chargers are paused.
     min_update_interval: timedelta = DEFAULT_MIN_UPDATE_INTERVAL
     increase_hold: timedelta = INCREASE_HOLD
     no_raise_tail: timedelta = NO_RAISE_TAIL
@@ -184,6 +244,7 @@ class ControlConfig:
             ("charger", [c.id for c in self.chargers]),
             ("circuit", [c.id for c in self.circuits]),
             ("car", [c.id for c in self.cars]),
+            ("load and thermostat", [x.id for x in self.loads] + [t.id for t in self.thermostats]),
         ):
             if len(ids) != len(set(ids)):
                 raise ValueError(f"{kind} ids must be unique")
@@ -267,6 +328,34 @@ class CarReading:
 
 
 @dataclass(frozen=True)
+class LoadReading:
+    """One switch. ``is_on`` is None while the switch is unavailable (L9).
+
+    ``power_w`` is None when the load has no power entity.
+    """
+
+    is_on: bool | None
+    power_w: float | None = None
+
+
+@dataclass(frozen=True)
+class ThermostatReading:
+    """One climate entity.
+
+    ``heating`` is what the entity reports as its action, None if it reports none (T4).
+    ``power_w`` is None when the thermostat has no power entity. ``available`` is False
+    while the entity is unavailable (T11).
+    """
+
+    hvac_mode: str
+    target_c: float | None
+    room_c: float | None = None
+    heating: bool | None = None
+    power_w: float | None = None
+    available: bool = True
+
+
+@dataclass(frozen=True)
 class Readings:
     """Everything one control step reads (R4)."""
 
@@ -274,6 +363,8 @@ class Readings:
     meter: MeterReading | None
     chargers: Mapping[str, ChargerReading] = field(default_factory=dict)
     cars: Mapping[str, CarReading] = field(default_factory=dict)
+    loads: Mapping[str, LoadReading] = field(default_factory=dict)
+    thermostats: Mapping[str, ThermostatReading] = field(default_factory=dict)
 
 
 # ---------------------------------------------------------------- commands
@@ -312,8 +403,42 @@ class Notify:
     reason: str
 
 
+@dataclass(frozen=True)
+class TurnOffLoad:
+    """Turn a sheddable switch off (L1)."""
+
+    load_id: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class TurnOnLoad:
+    """Turn back on a switch the addon turned off (L6)."""
+
+    load_id: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class SetThermostat:
+    """Set a thermostat's target temperature (T2, T3). Its mode is never changed."""
+
+    thermostat_id: str
+    target_c: float
+    reason: str
+
+
 ChargerCommand = SetChargerLimit | PauseCharger | ResumeCharger
-Command = SetChargerLimit | PauseCharger | ResumeCharger | Notify
+SheddingCommand = TurnOffLoad | TurnOnLoad | SetThermostat
+Command = (
+    SetChargerLimit
+    | PauseCharger
+    | ResumeCharger
+    | Notify
+    | TurnOffLoad
+    | TurnOnLoad
+    | (SetThermostat)
+)
 
 
 @dataclass(frozen=True)
@@ -337,6 +462,19 @@ class CarView:
 
 
 @dataclass(frozen=True)
+class LoadView:
+    """One load or thermostat as the entities show it.
+
+    ``state`` is normal, shed (turned off or down by the addon), protected (back on for
+    its minimum time), hands off (changed by a person this hour) or skipped (unavailable,
+    off, or not heating). ``restore_target_c`` is the target a thermostat gets back.
+    """
+
+    state: str
+    restore_target_c: float | None = None
+
+
+@dataclass(frozen=True)
 class Status:
     """What the control saw in one step, for entities, the log and the simulator."""
 
@@ -351,3 +489,5 @@ class Status:
     safe_mode: bool
     chargers: Mapping[str, ChargerView] = field(default_factory=dict)
     cars: Mapping[str, CarView] = field(default_factory=dict)
+    loads: Mapping[str, LoadView] = field(default_factory=dict)
+    thermostats: Mapping[str, LoadView] = field(default_factory=dict)

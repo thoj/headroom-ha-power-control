@@ -77,6 +77,7 @@ Version 1 starts with these scenarios. The last column names the requirements ea
 | Last minutes of the hour | No increase in the last 5 minutes and no spike into the next hour | K5 |
 | Nothing changes for an hour | No charger updates except time to live renewals | U1, U8 |
 | A person interferes | Switches and targets changed by hand are left alone | L6, L7, T9 |
+| Loads shed after chargers pause | With the setting on, the charger is paused before a load is turned off | K9 |
 | Limits-only charger | Another service starts and stops charging; the addon sends limits only, starts at the minimum current, uses 0 A as the last resort and never pauses or resumes | O2, O4, O6, O7 |
 
 ## Rules checked on every tick
@@ -94,6 +95,8 @@ These rules are checked at every tick of every run, whatever the scenario. A run
 - No pause, resume, start or stop is sent to a charger in limits-only mode.
 - The two maximum limit actions are never called.
 - Every command has a reason.
+
+Each step reacts to the meter value it sees, so the rules allow 30 seconds to react: after each jump in house load, and after a load or thermostat or Home Assistant itself comes back from being unavailable. Short stretches over budget may add up to 2 minutes in an hour; one stretch longer than 30 seconds fails the run.
 
 ## Results, random runs and replay
 

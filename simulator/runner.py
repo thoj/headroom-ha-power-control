@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta
@@ -16,12 +17,17 @@ from custom_components.headroom.core import (
     CircuitConfig,
     ControlConfig,
     ControlState,
+    LoadConfig,
     Notify,
     PauseCharger,
     PhaseMode,
     Readings,
     ResumeCharger,
     SetChargerLimit,
+    SetThermostat,
+    ThermostatConfig,
+    TurnOffLoad,
+    TurnOnLoad,
     step,
 )
 from custom_components.headroom.core.budget import energy_kwh, time_left, window_start
@@ -32,6 +38,7 @@ from .car import SimCar
 from .clock import SimClock
 from .easee import ForbiddenActionError, SimEaseeCharger
 from .house import HouseLoad, LoadEvent
+from .loads import SimSwitch, SimThermostat
 from .meter import SimMeter
 from .recorder import ChargerRow, Figures, Recorder, SentCommand, TickRow
 from .rules import REACTION_ALLOWANCE, RuleChecker, RuleViolationError
@@ -94,6 +101,33 @@ def build_config(scenario: Scenario) -> ControlConfig:
         circuits=tuple(CircuitConfig(slug(c.name), c.rated_current_a) for c in scenario.circuits),
         cars=cars,
         at_risk_first=scenario.at_risk_first,
+        loads=tuple(
+            LoadConfig(
+                id=slug(x.name),
+                name=x.name,
+                rated_power_w=x.rated_w,
+                shed_order=x.shed_order,
+                min_off=timedelta(minutes=x.min_off_min),
+                max_off=timedelta(minutes=x.max_off_min),
+                min_on=timedelta(minutes=x.min_on_min),
+            )
+            for x in scenario.loads
+        ),
+        thermostats=tuple(
+            ThermostatConfig(
+                id=slug(x.name),
+                name=x.name,
+                rated_power_w=x.rated_w,
+                shed_order=x.shed_order,
+                turn_down_c=x.turn_down,
+                setback_c=x.setback,
+                lowest_room_c=x.lowest_room,
+                max_down=timedelta(minutes=x.max_down_min),
+                min_normal=timedelta(minutes=x.min_normal_min),
+            )
+            for x in scenario.thermostats
+        ),
+        shed_after_pause=scenario.shed_after_pause,
     )
 
 
@@ -109,6 +143,8 @@ class _World:
     chargers: dict[str, SimEaseeCharger]
     cars: dict[str, SimCar]
     circuits: dict[str, tuple[float, list[str]]]
+    switches: dict[str, SimSwitch] = field(default_factory=dict)
+    rooms: dict[str, SimThermostat] = field(default_factory=dict)
 
 
 def _build_world(scenario: Scenario) -> _World:
@@ -162,6 +198,33 @@ def _build_world(scenario: Scenario) -> _World:
             )
             for c in scenario.circuits
         },
+        switches={
+            slug(x.name): SimSwitch(
+                id=slug(x.name),
+                rated_w=x.rated_w,
+                has_power_entity=x.power_entity,
+                cycle_on=timedelta(minutes=x.cycle_on_min) if x.cycle_on_min else None,
+                cycle_off=timedelta(minutes=x.cycle_off_min) if x.cycle_off_min else None,
+                unavailable=list(x.unavailable),
+                by_hand=list(x.by_hand),
+                start=scenario.start,
+            )
+            for x in scenario.loads
+        },
+        rooms={
+            slug(x.name): SimThermostat(
+                id=slug(x.name),
+                rated_w=x.rated_w,
+                target_c=x.target,
+                room_c=x.room,
+                outdoor_c=x.outdoor,
+                has_power_entity=x.power_entity,
+                unavailable=list(x.unavailable),
+                target_by_hand=list(x.target_by_hand),
+                mode_by_hand=list(x.mode_by_hand),
+            )
+            for x in scenario.thermostats
+        },
     )
 
 
@@ -187,6 +250,8 @@ def _simulate(world: _World, recorder: Recorder) -> None:
     state = ControlState()
     window: datetime | None = None
     window_kwh = 0.0
+    result = None
+    scenario = world.scenario
 
     for now in world.clock.ticks():
         local = world.clock.local(now)
@@ -205,7 +270,15 @@ def _simulate(world: _World, recorder: Recorder) -> None:
                 checker.window_ended(window, window_kwh)
             window, window_kwh = this_window, 0.0
 
+        for switch in world.switches.values():
+            switch.person(now, tick)
+        for room in world.rooms.values():
+            room.person(now, tick)
+            room.update_heating()
+
         house_w = world.house.power_w(now)
+        house_w += sum(sw.power_w(now) for sw in world.switches.values())
+        house_w += sum(room.power_w() for room in world.rooms.values())
         charger_w = {cid: c.power_w() for cid, c in world.chargers.items()}
         import_w = house_w + sum(charger_w.values())
         world.meter.observe(now, import_w)
@@ -216,16 +289,40 @@ def _simulate(world: _World, recorder: Recorder) -> None:
             for cid, car in world.cars.items()
             if car.reports_soc
         }
-        result = step(
-            config, state, Readings(local, world.meter.read(), charger_readings, car_readings)
+        restart = scenario.restart_at
+        if restart is not None and restart <= now < restart + tick:
+            state = ControlState.from_dict(json.loads(json.dumps(state.to_dict())))  # N3
+        stopped = (
+            restart is not None
+            and restart <= now < restart + timedelta(seconds=scenario.restart_gap_s)
+            and result is not None
         )
-        state = result.state
+        if not stopped:
+            result = step(
+                config,
+                state,
+                Readings(
+                    local,
+                    world.meter.read(),
+                    charger_readings,
+                    car_readings,
+                    {lid: sw.reading(now) for lid, sw in world.switches.items()},
+                    {tid: room.reading(now) for tid, room in world.rooms.items()},
+                ),
+            )
+            state = result.state
+        assert result is not None
+        commands = () if stopped else result.commands
 
-        checker.check_commands(now, result.commands, charger_readings)
+        checker.check_commands(now, commands, charger_readings)
         touched = set()
-        for command in result.commands:
+        for command in commands:
             if isinstance(command, Notify):
                 recorder.notifications.append((local, command.reason))
+                continue
+            if not isinstance(command, SetChargerLimit | PauseCharger | ResumeCharger):
+                _apply_shedding(world, command, now)
+                recorder.shed_sent.append((local, command))
                 continue
             reported = charger_readings[command.charger_id].reported_limit_a
             held = current_limit_a(reported)
@@ -247,10 +344,23 @@ def _simulate(world: _World, recorder: Recorder) -> None:
             recorder.updates_per_charger[cid] = recorder.updates_per_charger.get(cid, 0) + 1
 
         left = time_left(local, config.budget.window)
+        checker.check_shed(now, world.switches, world.rooms, stopped=stopped)
+        sheddable_on = any(
+            result.status.loads.get(lid) is not None
+            and result.status.loads[lid].state == "normal"
+            and sw.power_w(now) > 0
+            for lid, sw in world.switches.items()
+        ) or any(
+            result.status.thermostats.get(tid) is not None
+            and result.status.thermostats[tid].state == "normal"
+            and room.heating
+            for tid, room in world.rooms.items()
+        )
         checker.check_tick(
             now,
             true_projected_kwh=window_kwh + energy_kwh(import_w, left),
             charger_currents={cid: c.current_a() for cid, c in world.chargers.items()},
+            sheddable_on=sheddable_on,
         )
         recorder.rows.append(
             TickRow(
@@ -276,13 +386,37 @@ def _simulate(world: _World, recorder: Recorder) -> None:
                     )
                     for cid, c in world.chargers.items()
                 },
-                commands=tuple(c.reason for c in result.commands),
+                commands=tuple(c.reason for c in commands),
+                views={
+                    **{k: v.state for k, v in result.status.loads.items()},
+                    **{k: v.state for k, v in result.status.thermostats.items()},
+                },
+                items={
+                    **{
+                        lid: "unavailable"
+                        if sw.reading(now).is_on is None
+                        else ("on" if sw.is_on else f"off ({sw.off_by})")
+                        for lid, sw in world.switches.items()
+                    },
+                    **{
+                        tid: f"{room.target_c:.1f}/{room.room_c:.1f}"
+                        f"{' heating' if room.heating else ''}"
+                        for tid, room in world.rooms.items()
+                    },
+                },
             )
         )
 
         # Physics over the coming tick: power holds until the next tick.
         world.meter.accumulate(now, tick, import_w)
         window_kwh += energy_kwh(import_w, tick)
+        for room in world.rooms.values():
+            room.advance(tick)
+        for lid, sw in world.switches.items():
+            if not sw.is_on:
+                recorder.minutes_off[lid] = recorder.minutes_off.get(lid, 0.0) + tick / timedelta(
+                    minutes=1
+                )
         for cid, charger in world.chargers.items():
             if charger.car is not None:
                 kwh = energy_kwh(charger_w[cid], tick)
@@ -294,6 +428,27 @@ def _simulate(world: _World, recorder: Recorder) -> None:
         recorder.window_totals[window] = window_kwh
         if world.scenario.end >= window + config.budget.window:
             checker.window_ended(window, window_kwh)
+
+
+def _apply_shedding(
+    world: _World, command: TurnOffLoad | TurnOnLoad | SetThermostat, now: datetime
+) -> None:
+    """Carry out a load or thermostat command, checking the rules that apply to it."""
+    if isinstance(command, TurnOffLoad):
+        world.switches[command.load_id].turn(False, now)
+    elif isinstance(command, TurnOnLoad):
+        switch = world.switches[command.load_id]
+        if switch.off_by != "addon":  # L6
+            raise RuleViolationError(
+                f"{now}: {command.load_id} turned on, but the addon did not turn it off"
+            )
+        switch.turn(True, now)
+    else:
+        room = world.rooms[command.thermostat_id]
+        if room.hvac_mode != "heat":
+            raise RuleViolationError(f"{now}: {command.thermostat_id} set while not heating")
+        down = command.target_c < room.target_c
+        room.set_target(command.target_c, now, by_addon_down=down)
 
 
 def _deadlines(world: _World) -> dict[str, bool]:
@@ -347,6 +502,14 @@ def check_expectations(world: _World, recorder: Recorder, figures: Figures) -> l
         "no_charging_before",
         "car_full",
         "min_energy_to_car",
+        "shed_order_kept",
+        "thermostat_target_at_end",
+        "nothing_left_notified",
+        "max_notifications_per_hour",
+        "left_alone",
+        "pause_before_shed",
+        "nothing_off_at_end",
+        "min_sheds",
     }
     for key in set(expect) - known:
         failures.append(f"unknown expectation {key!r}")
@@ -406,10 +569,101 @@ def check_expectations(world: _World, recorder: Recorder, figures: Figures) -> l
         got = recorder.energy_to_car_kwh.get(slug(name), 0.0)
         if got < float(kwh):
             failures.append(f"{name}: car got {got:.1f} kWh, less than {kwh} kWh")
+    if expect.get("shed_order_kept"):
+        failures += _check_shed_order(world, recorder)
+    for name, target in dict(expect.get("thermostat_target_at_end", {})).items():
+        room = world.rooms[slug(name)]
+        if abs(room.target_c - float(target)) > 0.01:
+            failures.append(f"{name}: target {room.target_c:.1f} °C at the end, not {target}")
+    if expect.get("nothing_left_notified") and not any(
+        "Nothing more can be reduced" in m for _, m in recorder.notifications
+    ):
+        failures.append("no notification that nothing more can be reduced")
+    if "max_notifications_per_hour" in expect:
+        per_hour: dict[datetime, int] = {}
+        for at, message in recorder.notifications:
+            if "Nothing more" not in message:
+                continue
+            hour = at.replace(minute=0, second=0, microsecond=0)
+            per_hour[hour] = per_hour.get(hour, 0) + 1
+        worst = max(per_hour.values(), default=0)
+        if worst > int(expect["max_notifications_per_hour"]):
+            failures.append(f"{worst} notifications in one hour: {recorder.notifications}")
+    for spec in expect.get("left_alone", []):
+        iid = slug(spec["name"])
+        since = resolve_time(spec["from"], world.scenario.start, world.scenario.tz)
+        until = window_start(since, world.config.budget.window) + world.config.budget.window
+        touched = [
+            (at, c.reason)
+            for at, c in recorder.shed_sent
+            if since <= at < until and _item_id(c) == iid
+        ]
+        if touched:
+            failures.append(f"{spec['name']} changed after a person stepped in: {touched}")
+    if expect.get("pause_before_shed"):
+        paused_at = [x.time for x in recorder.sent if isinstance(x.command, PauseCharger)]
+        shed_at = [at for at, c in recorder.shed_sent if _is_shed(c, world)]
+        if not paused_at or not shed_at:
+            failures.append("expected both a pause and a shed")
+        elif shed_at[0] < paused_at[0]:
+            failures.append(f"load shed at {shed_at[0]} before the first pause at {paused_at[0]}")
+    if "min_sheds" in expect:
+        count = sum(1 for _, c in recorder.shed_sent if _is_shed(c, world))
+        if count < int(expect["min_sheds"]):
+            failures.append(f"{count} loads shed, expected at least {expect['min_sheds']}")
+    if expect.get("nothing_off_at_end"):
+        failures += [
+            f"{lid} still off at the end"
+            for lid, sw in world.switches.items()
+            if sw.off_by == "addon"
+        ]
+        failures += [
+            f"{tid} still turned down at the end"
+            for tid, room in world.rooms.items()
+            if room.down_by_addon_since is not None
+        ]
     for name in expect.get("car_full", []):
         car = world.cars[slug(name)]
         if not car.full:
             failures.append(f"{name}: car stopped at {car.soc_pct:.1f} %, short of its target")
+    return failures
+
+
+def _item_id(command: TurnOffLoad | TurnOnLoad | SetThermostat) -> str:
+    return command.thermostat_id if isinstance(command, SetThermostat) else command.load_id
+
+
+def _is_shed(command: TurnOffLoad | TurnOnLoad | SetThermostat, world: _World) -> bool:
+    if isinstance(command, TurnOffLoad):
+        return True
+    return isinstance(command, SetThermostat) and "turned down" in command.reason
+
+
+def _check_shed_order(world: _World, recorder: Recorder) -> list[str]:
+    """L3, T5: nothing earlier in shed order still on when a later one is shed, and nothing
+    later in shed order still shed when an earlier one is restored."""
+    order = {slug(x.name): x.shed_order for x in world.scenario.loads}
+    order |= {slug(x.name): x.shed_order for x in world.scenario.thermostats}
+    rows = {r.time: r for r in recorder.rows}
+    failures = []
+    for at, command in recorder.shed_sent:
+        row, rank = rows[at], order[_item_id(command)]
+        if _is_shed(command, world):
+            still_on = [
+                iid
+                for iid, view in row.views.items()
+                if order[iid] < rank
+                and view == "normal"
+                and (row.items[iid] == "on" or row.items[iid].endswith("heating"))
+            ]
+            if still_on:
+                failures.append(f"{at}: {command.reason}, while {still_on} still on")
+        elif "maximum" not in command.reason and "below" not in command.reason:
+            still_shed = [
+                iid for iid, view in row.views.items() if order[iid] > rank and view == "shed"
+            ]
+            if still_shed:
+                failures.append(f"{at}: {command.reason}, while {still_shed} still shed")
     return failures
 
 

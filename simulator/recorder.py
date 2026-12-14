@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from custom_components.headroom.core.model import ChargerCommand
+from custom_components.headroom.core.model import ChargerCommand, SheddingCommand
 
 
 @dataclass(frozen=True)
@@ -31,6 +31,8 @@ class TickRow:
     safe_mode: bool
     chargers: dict[str, ChargerRow]
     commands: tuple[str, ...]
+    items: dict[str, str] = field(default_factory=dict)
+    views: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -62,6 +64,8 @@ class Recorder:
     energy_to_car_kwh: dict[str, float] = field(default_factory=dict)
     updates_per_charger: dict[str, int] = field(default_factory=dict)
     notifications: list[tuple[datetime, str]] = field(default_factory=list)
+    shed_sent: list[tuple[datetime, SheddingCommand]] = field(default_factory=list)
+    minutes_off: dict[str, float] = field(default_factory=dict)
 
     def figures(self, budget_kwh: float, deadlines_met: dict[str, bool]) -> Figures:
         totals = list(self.window_totals.values())
@@ -77,6 +81,7 @@ class Recorder:
         """Write the timeline of a run, one row per tick."""
         path.parent.mkdir(parents=True, exist_ok=True)
         charger_ids = sorted({cid for row in self.rows for cid in row.chargers})
+        item_ids = sorted({iid for row in self.rows for iid in row.items})
         with path.open("w", newline="", encoding="utf-8") as handle:
             writer = csv.writer(handle)
             header = [
@@ -97,7 +102,7 @@ class Recorder:
                     f"{cid}_soc_pct",
                     f"{cid}_deadline",
                 ]
-            writer.writerow([*header, "commands"])
+            writer.writerow([*header, *item_ids, "commands"])
             for row in self.rows:
                 values: list[object] = [
                     row.time.isoformat(),
@@ -122,4 +127,5 @@ class Recorder:
                         if c
                         else [None] * 6
                     )
+                values += [row.items.get(iid) for iid in item_ids]
                 writer.writerow([*values, " | ".join(row.commands)])

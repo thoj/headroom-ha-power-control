@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from custom_components.headroom.core.allocate import Claim, allocate
+from custom_components.headroom.core.allocate import AT_RISK_GROUP, Block, Claim, allocate, share
 
 W3 = 398.0  # 3 phase at 230 V
 W1 = 230.0
@@ -77,3 +77,50 @@ def test_order_breaks_ties_within_a_rank() -> None:
 def test_nothing_available_gives_nothing() -> None:
     assert allocate([claim("a")], -500, {}) == {"a": 0}
     assert allocate([], 5000, {}) == {}
+
+
+# ------------------------------------------------------- loads and thermostats
+
+
+def blocks(*items: tuple[str, int, float]) -> list[Block]:
+    return [Block(bid, shed_order, i, power) for i, (bid, shed_order, power) in enumerate(items)]
+
+
+def test_L3_T5_last_in_shed_order_is_kept_first() -> None:
+    loads = blocks(("water", 1, 2000), ("floor", 2, 1500), ("living", 3, 1000))
+    _amps, kept = share([], loads, 2600, {})
+    assert kept == {"living", "floor"}
+
+
+def test_L3_once_one_does_not_fit_every_earlier_one_is_shed() -> None:
+    # The 3 kW floor heating does not fit; the small water heater before it goes too.
+    loads = blocks(("water", 1, 500), ("floor", 2, 3000), ("living", 3, 1000))
+    _amps, kept = share([], loads, 2000, {})
+    assert kept == {"living"}
+
+
+def test_control_order_charger_minimum_is_kept_before_loads() -> None:
+    amps, kept = share([claim("a")], blocks(("water", 1, 2000)), 8 * W3, {})
+    assert amps == {"a": 8}
+    assert kept == set()
+
+
+def test_control_order_loads_are_kept_before_extra_current() -> None:
+    amps, kept = share([claim("a")], blocks(("water", 1, 2000)), 8 * W3 + 2000, {})
+    assert amps == {"a": 8}
+    assert kept == {"water"}
+
+
+def test_control_order_at_risk_extras_are_kept_before_loads() -> None:
+    at_risk = Claim("a", (AT_RISK_GROUP, 1), 0, W3, 6, 16)
+    amps, kept = share([at_risk], blocks(("water", 1, 2000)), 12 * W3, {})
+    assert amps == {"a": 12}
+    assert kept == set()
+
+
+def test_K9_loads_are_kept_before_any_charger_minimum() -> None:
+    amps, kept = share(
+        [claim("a")], blocks(("water", 1, 2000)), 2000 + 5 * W3, {}, blocks_first=True
+    )
+    assert amps == {"a": 0}
+    assert kept == {"water"}

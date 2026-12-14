@@ -1,9 +1,9 @@
 """The control step: readings and the time go in, commands come out (R3, R4).
 
 Each step works out this window's energy and the power left for the rest of it, ranks the
-chargers (at-risk cars first, then priority), shares the power between them with
-``allocate``, then sends reductions lowest rank first and increases best rank first.
-Loads and thermostats join the same ladder later in step 2.
+chargers (at-risk cars first, then priority) and the loads and thermostats (shed order),
+shares the power between them with ``share`` in the control order, then sends reductions
+from the bottom of that order and restores from the top.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ import math
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
-from .allocate import Claim, allocate
+from .allocate import AT_RISK_GROUP, Block, Claim, share
 from .budget import (
     allowed_power_w,
     energy_kwh,
@@ -59,8 +59,11 @@ from .model import (
     Readings,
     ResumeCharger,
     SetChargerLimit,
+    SetThermostat,
     Status,
+    TurnOffLoad,
 )
+from .shed import Item, classify, may_restore, restore, shed
 from .state import CarState, ChargerState, ControlState
 
 # The meter reader's own hour counter may reset well after the clock hour: the amsleser.no
@@ -164,8 +167,14 @@ def step(config: ControlConfig, state: ControlState, readings: Readings) -> Step
         for c in config.chargers
         if c.id in readings.chargers and _is_online(readings.chargers[c.id])
     }
-    # K2, K7: chargers that are offline are not subtracted, so they count as house load.
-    house = house_load_w(power_w, sum(r.power_w for r in managed.values()))
+    commands: list[Command] = []
+    items = classify(
+        config, st, readings.loads, readings.thermostats, now, start + window, commands
+    )
+    # K2, K7: offline chargers, and loads the addon may not touch now, count as house load.
+    controlled_w = sum(r.power_w for r in managed.values())
+    controlled_w += sum(i.power_w for i in items if i.controllable)
+    house = house_load_w(power_w, controlled_w)
 
     if headroom > 0:
         st.headroom_positive_since = st.headroom_positive_since or now
@@ -173,7 +182,6 @@ def step(config: ControlConfig, state: ControlState, readings: Readings) -> Step
         st.headroom_positive_since = None
 
     ctx = _Context(config, now, projected, headroom, left, safe_mode)
-    commands: list[Command] = []
     cars: dict[str, CarView] = {}
 
     plans: list[_Plan] = []
@@ -201,7 +209,10 @@ def step(config: ControlConfig, state: ControlState, readings: Readings) -> Step
         if car.id not in cars:
             cars[car.id] = _idle_car(car, st.car(car.id))
 
-    _decide_chargers(ctx, plans, allowed - house, local_now, commands)
+    nothing_left = _decide(ctx, plans, items, allowed - house, local_now, commands)
+    if nothing_left and st.nothing_left_window != start:  # Control order step 5.
+        st.nothing_left_window = start
+        commands.append(Notify(f"Nothing more can be reduced: {ctx.against_budget()}"))
 
     reasons = [c.reason for c in commands if not isinstance(c, Notify)]
     if reasons:
@@ -219,6 +230,8 @@ def step(config: ControlConfig, state: ControlState, readings: Readings) -> Step
         safe_mode=safe_mode,
         chargers={p.charger.id: ChargerView(p.view, p.target_a) for p in plans},
         cars=cars,
+        loads={i.id: i.view for i in items if i.kind == "load"},
+        thermostats={i.id: i.view for i in items if i.kind == "thermostat"},
     )
     return StepResult(st, tuple(commands), status)
 
@@ -431,21 +444,27 @@ def _since(started: datetime | None, now: datetime, condition: bool) -> datetime
     return started or now
 
 
-def _decide_chargers(
+def _decide(
     ctx: _Context,
     plans: list[_Plan],
+    items: list[Item],
     available_w: float,
     local_now: datetime,
     commands: list[Command],
-) -> None:
-    """Share the power, then reduce lowest rank first and increase best rank first."""
+) -> bool:
+    """Share the power in the control order, then reduce from the bottom, restore from the top.
+
+    Returns True when over budget with nothing left to reduce.
+    """
     config, now = ctx.config, ctx.now
     claims: list[Claim] = []
     deciding: list[_Plan] = []
     for plan in plans:
         charger, reading, cs = plan.charger, plan.reading, plan.cs
-        if cs.paused_by_us and reading.status in _ACTIVE:
-            cs.paused_by_us = False  # Someone else resumed it; treat it as running.
+        if cs.paused_by_us and reading.status is ChargerStatus.CHARGING:
+            # Someone else resumed it; treat it as running. Only charging counts: Easee has
+            # no paused status, and reports awaiting start after a pause (probe, 0.0.3).
+            cs.paused_by_us = False
         if reading.status is ChargerStatus.DISCONNECTED:
             cs.paused_by_us = False
         limit = current_limit_a(reading.reported_limit_a)  # No limit means 32 A.
@@ -508,7 +527,10 @@ def _decide_chargers(
         deciding.append(plan)
 
     ratings = {c.id: c.rated_current_a for c in config.circuits}
-    shares = allocate(claims, available_w, ratings)
+    # K6: in safe mode loads and thermostats stay as they are.
+    sheddable = [] if ctx.safe_mode else [i for i in items if i.controllable]
+    blocks = [Block(i.id, i.shed_order, i.order, i.claim_w) for i in sheddable]
+    shares, kept = share(claims, blocks, available_w, ratings, blocks_first=config.shed_after_pause)
     keep_order = sorted(deciding, key=lambda p: (p.group, p.charger.priority, p.order))
 
     raises: list[_Plan] = []
@@ -534,12 +556,54 @@ def _decide_chargers(
             plan.held_a = counted
             raises.append(plan)
 
-    spare_w = available_w - sum(p.held_a * p.w_per_a for p in plans)
+    held_w: dict[str, float] = {}
+    for item in sorted(sheddable, key=lambda i: (i.shed_order, i.order)):  # L3: in order.
+        if item.ss.shed:
+            held_w[item.id] = 0.0
+        elif item.id in kept:
+            held_w[item.id] = item.power_w
+        else:
+            commands.append(shed(item, now, ctx.against_budget()))
+            held_w[item.id] = 0.0
+
+    spare_w = available_w - sum(p.held_a * p.w_per_a for p in plans) - sum(held_w.values())
     used_on: dict[str, float] = {}
     for p in plans:
         if p.charger.circuit_id is not None:
             used_on[p.charger.circuit_id] = used_on.get(p.charger.circuit_id, 0.0) + p.held_a
-    for plan in sorted(raises, key=lambda p: (p.group, p.charger.priority, p.order)):
+    # The restore order: resume paused chargers, raise at-risk chargers, restore loads and
+    # thermostats (the last shed first), raise the rest; with K9 loads come first.
+    item_phase = -1 if config.shed_after_pause else 2
+    actions: list[tuple[tuple[int, int, int, int], _Plan | Item]] = []
+    for plan in raises:
+        phase = 0 if plan.cs.paused_by_us else 1 if plan.group <= AT_RISK_GROUP else 3
+        actions.append(((phase, plan.group, plan.charger.priority, plan.order), plan))
+    for item in sheddable:
+        if item.ss.shed and item.id in kept:
+            actions.append(((item_phase, 0, -item.shed_order, -item.order), item))
+        else:
+            item.ss.restore_since = None
+    hours_left = max(ctx.left.total_seconds(), 60.0) / 3600.0
+    margin_w = config.budget.safety_margin_kwh / hours_left * 1000.0
+
+    items_blocked = False  # L3: restored strictly in reverse shed order.
+    for _key, action in sorted(actions, key=lambda a: a[0]):
+        if isinstance(action, Item):
+            item = action
+            # L4, T6: room for its power plus the safety margin, held for the increase hold.
+            fits = spare_w >= item.claim_w + margin_w and may_restore(item, now)
+            if items_blocked or not fits:
+                item.ss.restore_since = None
+                items_blocked = True
+                continue
+            item.ss.restore_since = item.ss.restore_since or now
+            if now - item.ss.restore_since < config.increase_hold:
+                items_blocked = True
+                continue
+            commands.append(restore(item, now, ctx.against_budget()))
+            spare_w -= item.claim_w
+            continue
+        plan = action
         room_a = math.floor(max(spare_w, 0.0) / plan.w_per_a + 1e-9)
         if plan.charger.circuit_id is not None:
             circuit_room = ratings[plan.charger.circuit_id] - used_on[plan.charger.circuit_id]
@@ -561,6 +625,14 @@ def _decide_chargers(
         elif plan.view == "idle":
             at_max = plan.target_a >= min(plan.charger.max_current_a, plan.claim.max_a)  # type: ignore[union-attr]
             plan.view = "charging" if at_max else "limited"
+
+    # Nothing left: over budget, nothing running or on, and no reduction sent this step
+    # (a pause or a shed just sent has not shown in the meter yet).
+    reduced = any(isinstance(c, PauseCharger | TurnOffLoad | SetThermostat) for c in commands)
+    reduced = reduced or any(isinstance(c, SetChargerLimit) and c.urgent for c in commands)
+    still_running = any(p.held_a > 0 for p in deciding)
+    still_on = any(not i.ss.shed for i in sheddable)
+    return ctx.over_budget and not ctx.safe_mode and not (reduced or still_running or still_on)
 
 
 def _reset_raise(cs: ChargerState) -> None:

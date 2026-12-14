@@ -1,0 +1,22 @@
+# With K9 on, this home would rather pause the car than lose the water heater: the
+# charger is paused before the load is turned off. Covers K9.
+name: loads shed after chargers pause
+start: "2026-01-15T17:00:00"
+end: "20:00"
+hour_budget_kwh: 8
+house_base_w: 1500
+shed_after_pause: true
+chargers:
+  - name: garage
+    car: {capacity_kwh: 60, charge: 50, target: 80, ready_by: "07:00"}
+loads:
+  - name: water heater
+    rated_w: 2000
+events:
+  - at: "17:30"
+    house_load_w: 5500
+    for_minutes: 60
+expect:
+  hours_over_budget: 0
+  pause_before_shed: true
+  nothing_off_at_end: true

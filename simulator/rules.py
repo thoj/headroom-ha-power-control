@@ -17,14 +17,18 @@ from custom_components.headroom.core.model import (
     ChargerReading,
     Command,
     ControlConfig,
-    Notify,
     PauseCharger,
+    ResumeCharger,
     SetChargerLimit,
 )
+
+from .loads import SimSwitch, SimThermostat
 
 # The controller needs a tick or two to see a new peak and the charger a few seconds to
 # act on it. Being over budget with a charger above minimum for longer than this is a fault.
 REACTION_ALLOWANCE = timedelta(seconds=30)
+# Short stretches over budget, one per jump in house load, may add up to this in an hour.
+MANY_SHORT_STRETCHES = timedelta(minutes=2)
 
 
 class RuleViolationError(AssertionError):
@@ -36,7 +40,12 @@ class RuleChecker:
     config: ControlConfig
     tick: timedelta
     _last_update: dict[str, datetime] = field(default_factory=dict)
-    _over_with_room: timedelta = timedelta(0)
+    _over_with_room: timedelta = timedelta(0)  # Beyond the reaction allowance of each stretch.
+    _over_total: timedelta = timedelta(0)  # All of it, to catch many short stretches.
+    _over_streak: timedelta = timedelta(0)
+    _cold_since: dict[str, datetime] = field(default_factory=dict)
+    _unavailable_at: dict[str, datetime] = field(default_factory=dict)
+    _stopped_at: datetime | None = None
 
     def check_commands(
         self,
@@ -49,7 +58,7 @@ class RuleChecker:
         for command in commands:
             if not command.reason.strip():
                 raise RuleViolationError(f"{now}: command without a reason: {command!r}")
-            if not isinstance(command, Notify):
+            if isinstance(command, SetChargerLimit | PauseCharger | ResumeCharger):
                 by_charger.setdefault(command.charger_id, []).append(command)
 
         for charger_id, sent in by_charger.items():
@@ -91,22 +100,86 @@ class RuleChecker:
         *,
         true_projected_kwh: float,
         charger_currents: Mapping[str, int],
+        sheddable_on: bool = False,
     ) -> None:
-        """Track time spent over budget while a charger still ran above its minimum."""
+        """Track time over budget while a charger ran above its minimum or a load was still on."""
         above_min = any(
             current > self.config.charger(cid).min_current_a
             for cid, current in charger_currents.items()
         )
-        if true_projected_kwh > self.config.budget.hour_budget_kwh and above_min:
-            self._over_with_room += self.tick
+        room = above_min or sheddable_on
+        if true_projected_kwh > self.config.budget.hour_budget_kwh and room:
+            # Each step reacts to the meter it saw, so every jump in house load leaves one
+            # stretch of a tick or two over; only a stretch longer than that is a fault.
+            self._over_streak += self.tick
+            self._over_total += self.tick
+            if self._over_streak > REACTION_ALLOWANCE:
+                self._over_with_room += self.tick
+        else:
+            self._over_streak = timedelta(0)
+
+    def check_shed(
+        self,
+        now: datetime,
+        switches: Mapping[str, SimSwitch],
+        thermostats: Mapping[str, SimThermostat],
+        *,
+        stopped: bool = False,
+    ) -> None:
+        """Loads and thermostats: maximum off and down times, and the room floor (L5, T7, T8).
+
+        Nothing can be sent while Home Assistant is stopped, so each limit allows for that.
+        """
+        if stopped:
+            self._stopped_at = now
+        if self._stopped_at is not None and now - self._stopped_at <= REACTION_ALLOWANCE:
+            return
+        for load in self.config.loads:
+            switch = switches[load.id]
+            if switch.reading(now).is_on is None:
+                self._unavailable_at[load.id] = now  # L9: nothing can be done until it is back.
+            seen = self._unavailable_at.get(load.id)
+            if seen is not None and now - seen <= REACTION_ALLOWANCE:
+                continue
+            if (
+                switch.off_by == "addon"
+                and switch.off_since is not None
+                and now - switch.off_since > load.max_off + REACTION_ALLOWANCE
+            ):
+                raise RuleViolationError(
+                    f"{now}: {load.name} off since {switch.off_since}, longer than {load.max_off}"
+                )
+        for cfg in self.config.thermostats:
+            room = thermostats[cfg.id]
+            if not room.reading(now).available or room.hvac_mode != "heat":
+                self._unavailable_at[cfg.id] = now
+            seen = self._unavailable_at.get(cfg.id)
+            if seen is not None and now - seen <= REACTION_ALLOWANCE:
+                continue
+            since = room.down_by_addon_since
+            if since is not None and now - since > cfg.max_down + REACTION_ALLOWANCE:
+                raise RuleViolationError(
+                    f"{now}: {cfg.name} turned down since {since}, longer than {cfg.max_down}"
+                )
+            if since is not None and round(room.room_c, 1) < cfg.lowest_room_c:
+                cold = self._cold_since.setdefault(cfg.id, now)
+                if now - cold > REACTION_ALLOWANCE:
+                    raise RuleViolationError(
+                        f"{now}: {cfg.name} still turned down with the room at "
+                        f"{room.room_c:.1f} °C, below {cfg.lowest_room_c:.1f}"
+                    )
+            else:
+                self._cold_since.pop(cfg.id, None)
 
     def window_ended(self, start: datetime, total_kwh: float) -> None:
-        """No hour ends over budget while a charger was still above its minimum."""
-        over_with_room = self._over_with_room
-        self._over_with_room = timedelta(0)
+        """No hour ends over budget while a charger was above its minimum or a load still on."""
+        over_with_room, over_total = self._over_with_room, self._over_total
+        self._over_with_room = self._over_total = timedelta(0)
         budget = self.config.budget.hour_budget_kwh
-        if total_kwh > budget + 1e-6 and over_with_room > REACTION_ALLOWANCE:
+        too_long = over_with_room > timedelta(0) or over_total > MANY_SHORT_STRETCHES
+        if total_kwh > budget + 1e-6 and too_long:
             raise RuleViolationError(
                 f"window from {start} ended at {total_kwh:.3f} kWh, over the budget of "
-                f"{budget:.1f}, with a charger above its minimum for {over_with_room}"
+                f"{budget:.1f}, with a charger above its minimum or a load on for "
+                f"{over_with_room}"
             )

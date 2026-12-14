@@ -20,6 +20,9 @@ from .model import (
     ControlConfig,
     ControlMode,
     DeadlineStatus,
+    LoadConfig,
+    LoadReading,
+    LoadView,
     MeterReading,
     Notify,
     PauseCharger,
@@ -27,9 +30,15 @@ from .model import (
     Readings,
     ResumeCharger,
     SetChargerLimit,
+    SetThermostat,
+    SheddingCommand,
     Status,
+    ThermostatConfig,
+    ThermostatReading,
+    TurnOffLoad,
+    TurnOnLoad,
 )
-from .state import CarState, ChargerState, ControlState
+from .state import CarState, ChargerState, ControlState, ShedState
 
 __all__ = [
     "BudgetConfig",
@@ -49,6 +58,9 @@ __all__ = [
     "ControlMode",
     "ControlState",
     "DeadlineStatus",
+    "LoadConfig",
+    "LoadReading",
+    "LoadView",
     "MeterReading",
     "Notify",
     "PauseCharger",
@@ -56,7 +68,14 @@ __all__ = [
     "Readings",
     "ResumeCharger",
     "SetChargerLimit",
+    "SetThermostat",
+    "ShedState",
+    "SheddingCommand",
     "Status",
     "StepResult",
+    "ThermostatConfig",
+    "ThermostatReading",
+    "TurnOffLoad",
+    "TurnOnLoad",
     "step",
 ]

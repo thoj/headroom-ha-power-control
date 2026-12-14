@@ -11,6 +11,7 @@ from custom_components.headroom.core import (
     ChargerStatus,
     ControlMode,
     ControlState,
+    Notify,
     PauseCharger,
     ResumeCharger,
     SetChargerLimit,
@@ -229,7 +230,7 @@ def test_C16_charger_without_a_car_drawing_gets_no_share(status: ChargerStatus) 
     result = step(
         config(5.0), state, readings(T0, 9000, {"g": charging(16, power_w=0, status=status)})
     )
-    assert result.commands == ()
+    assert [c for c in result.commands if not isinstance(c, Notify)] == []
     assert not result.state.chargers["g"].paused_by_us
 
 

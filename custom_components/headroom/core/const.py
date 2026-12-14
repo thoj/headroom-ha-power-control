@@ -65,3 +65,16 @@ DEADLINE_CHECK = timedelta(minutes=1)
 # S9: an at-risk car is back on track once the minimum current would deliver this much
 # more than it needs. Keeps the status from flapping around the line.
 ON_TRACK_MARGIN = 1.1
+
+# L4, L5: sheddable load defaults.
+DEFAULT_LOAD_MIN_OFF = timedelta(minutes=5)
+DEFAULT_LOAD_MAX_OFF = timedelta(minutes=60)
+DEFAULT_LOAD_MIN_ON = timedelta(minutes=15)
+# L2, T4: a load or heater with a power entity counts as drawing above this.
+DRAWING_W = 50.0
+
+# T2, T7, T8: thermostat defaults.
+DEFAULT_TURN_DOWN_C = 3.0
+DEFAULT_LOWEST_ROOM_C = 16.0
+DEFAULT_MAX_DOWN = timedelta(minutes=60)
+DEFAULT_MIN_NORMAL = timedelta(minutes=15)

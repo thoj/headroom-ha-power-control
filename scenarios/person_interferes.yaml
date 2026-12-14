@@ -1,0 +1,37 @@
+# A person turns the sauna off before the peak, so the addon must never turn it on. The
+# water heater is shed in the peak and turned back on by hand at 17:45: it is left alone
+# for the rest of the hour. The living room is turned down and its target set to 22 °C
+# by hand at 17:50: that value stands. Covers L6, L7 and T9.
+name: a person interferes
+start: "2026-01-15T17:00:00"
+end: "20:00"
+hour_budget_kwh: 10
+house_base_w: 2000
+chargers:
+  - name: garage
+    car: {capacity_kwh: 60, charge: 50, target: 80, ready_by: "07:00"}
+loads:
+  - name: sauna
+    rated_w: 6000
+    shed_order: 1
+    by_hand: [{at: "17:00", turned_on: false}]
+  - name: water heater
+    rated_w: 2000
+    shed_order: 2
+    by_hand: [{at: "17:45", turned_on: true}]
+thermostats:
+  - name: living room
+    rated_w: 2000
+    shed_order: 3
+    room: 20.9
+    outdoor: -15
+    target_by_hand: [{at: "17:50", target: 22}]
+events:
+  - at: "17:30"
+    house_load_w: 6000
+    for_minutes: 60
+expect:
+  left_alone:
+    - {name: water heater, from: "17:45"}
+    - {name: living room, from: "17:50"}
+  thermostat_target_at_end: {living room: 22}

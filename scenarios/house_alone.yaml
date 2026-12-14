@@ -1,0 +1,28 @@
+# The house alone draws 13 kW for 90 minutes against a 5 kWh budget. Everything is
+# reduced: the charger to its minimum, the load turned off, the thermostat turned down,
+# then the charger paused. The user is told once an hour that nothing more can be done.
+# Covers the control order and step 5.
+name: house load alone over budget
+start: "2026-01-15T17:00:00"
+end: "20:00"
+hour_budget_kwh: 5
+house_base_w: 1000
+chargers:
+  - name: garage
+    car: {capacity_kwh: 60, charge: 50, target: 80, ready_by: "07:00"}
+loads:
+  - name: water heater
+    rated_w: 2000
+thermostats:
+  - name: living room
+    rated_w: 1500
+    room: 20.5
+    outdoor: -15
+events:
+  - at: "17:30"
+    house_load_w: 12000
+    for_minutes: 90
+expect:
+  nothing_left_notified: true
+  max_notifications_per_hour: 1
+  min_sheds: 2

@@ -1,0 +1,33 @@
+# Home Assistant restarts at 17:50, with a load off and a thermostat turned down, and is
+# gone for a minute. The hour total, the shed load and the stored target come back from
+# the saved state; nothing is left off and the target is restored exactly. Covers N3,
+# L8 and T10.
+name: restart in the middle of an hour
+start: "2026-01-15T17:00:00"
+end: "20:00"
+hour_budget_kwh: 10
+house_base_w: 2000
+restart_at: "17:50"
+restart_gap_s: 60
+chargers:
+  - name: garage
+    car: {capacity_kwh: 60, charge: 50, target: 80, ready_by: "07:00"}
+loads:
+  - name: water heater
+    rated_w: 2000
+    shed_order: 1
+thermostats:
+  - name: living room
+    rated_w: 2000
+    shed_order: 2
+    room: 20.9
+    outdoor: -15
+events:
+  - at: "17:30"
+    house_load_w: 6000
+    for_minutes: 45
+expect:
+  hours_over_budget: 0
+  min_sheds: 2
+  thermostat_target_at_end: {living room: 21}
+  nothing_off_at_end: true

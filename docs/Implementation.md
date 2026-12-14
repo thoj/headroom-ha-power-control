@@ -64,7 +64,7 @@ This step adds every remaining device, mode and safeguard to the control logic, 
 
 - [x] Several chargers with priority and equal split (C13 to C16), and chargers sharing a circuit.
 - [x] Cars: real and assumed charge level, energy needed, deadline status and the at-risk rule (S1 to S12).
-- [ ] Sheddable loads and thermostats in one shed order, with the full reduce and restore order (L1 to L9, T1 to T11).
+- [x] Sheddable loads and thermostats in one shed order, with the full reduce and restore order (L1 to L9, T1 to T11).
 - [ ] Dynamic budget: tariff steps, three highest hours on different days, month rollover (B4 to B10).
 - [ ] Phase modes, and phase switching through the circuit limit (C6 to C10).
 - [ ] Safety net: circuit limit with time to live and renewal, read-back and re-send (U4 to U10).

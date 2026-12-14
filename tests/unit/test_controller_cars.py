@@ -324,3 +324,16 @@ def test_S12_car_resumes_at_its_not_before_time() -> None:
 def test_cars_without_an_online_charger_show_no_plan() -> None:
     _, _, result = run(cfg(), {})
     assert result.status.cars["car"].deadline is DeadlineStatus.NO_PLAN
+
+
+def test_C5_charger_paused_by_us_that_reports_connected_stays_paused() -> None:
+    # Easee reports awaiting start, not paused, after a pause command.
+    config = cfg(chargers=(ChargerConfig("g", "Garage"),), cars=())
+    state, sent, _ = run(config, {"g": charging(16)}, meter_w=14000)
+    assert any(isinstance(c, PauseCharger) for c in sent)
+    waiting = ChargerReading(ChargerStatus.CONNECTED, reported_limit_a=16)
+    state, _, _ = run(config, {"g": waiting}, meter_w=8000, start=T0 + TEN_S, state=state)
+    assert state.charger("g").paused_by_us
+    resumed = charging(16)
+    state, _, _ = run(config, {"g": resumed}, meter_w=8000, start=T0 + 2 * TEN_S, state=state)
+    assert not state.charger("g").paused_by_us

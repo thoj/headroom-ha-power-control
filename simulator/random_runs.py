@@ -24,8 +24,10 @@ from .scenario import (
     ChargerSpec,
     CircuitSpec,
     EventSpec,
+    LoadSpec,
     MeterSpec,
     Scenario,
+    ThermostatSpec,
 )
 
 
@@ -87,6 +89,52 @@ def generate(seed: int) -> Scenario:
             )
         )
 
+    def window() -> tuple[tuple[datetime, datetime], ...]:
+        if rng.random() > 0.15:
+            return ()
+        at = start + timedelta(minutes=rng.randrange(15 * 60))
+        return ((at, at + timedelta(minutes=rng.randint(1, 30))),)
+
+    def by_hand() -> datetime:
+        return start + timedelta(minutes=rng.randrange(16 * 60))
+
+    count_loads = rng.choice([0, 0, 1, 2, 3])
+    loads = tuple(
+        LoadSpec(
+            name=f"load {i + 1}",
+            rated_w=rng.choice([500.0, 1000.0, 2000.0, 3000.0]),
+            shed_order=rng.randint(1, 4),
+            power_entity=rng.random() < 0.6,
+            cycle_on_min=rng.choice([None, 20.0, 40.0]),
+            cycle_off_min=rng.choice([10.0, 30.0]),
+            min_off_min=rng.choice([0, 5, 10]),
+            max_off_min=rng.choice([30, 60, 90]),
+            min_on_min=rng.choice([5, 15]),
+            unavailable=window(),
+            by_hand=((by_hand(), rng.random() < 0.5),) if rng.random() < 0.2 else (),
+        )
+        for i in range(count_loads)
+    )
+    thermostats = tuple(
+        ThermostatSpec(
+            name=f"room {i + 1}",
+            rated_w=rng.choice([800.0, 1500.0, 2500.0]),
+            shed_order=rng.randint(1, 4),
+            target=(target := rng.choice([19.0, 21.0, 22.0])),
+            room=target - rng.uniform(0, 0.5),
+            outdoor=rng.uniform(-20, 5),
+            turn_down=rng.choice([2.0, 3.0, 5.0]),
+            setback=rng.choice([None, None, 16.0]),
+            lowest_room=target - rng.choice([1.0, 2.0, 4.0]),
+            max_down_min=rng.choice([30, 60, 90]),
+            power_entity=rng.random() < 0.4,
+            unavailable=window(),
+            target_by_hand=((by_hand(), target + 1),) if rng.random() < 0.15 else (),
+            mode_by_hand=((by_hand(), "off"),) if rng.random() < 0.05 else (),
+        )
+        for i in range(rng.choice([0, 0, 1, 2]))
+    )
+
     return Scenario(
         name=f"random seed {seed}",
         start=start,
@@ -103,6 +151,13 @@ def generate(seed: int) -> Scenario:
         chargers=tuple(chargers),
         circuits=circuits,
         at_risk_first=rng.random() < 0.8,
+        loads=loads,
+        thermostats=thermostats,
+        shed_after_pause=rng.random() < 0.2,
+        restart_at=start + timedelta(minutes=rng.randrange(16 * 60))
+        if rng.random() < 0.2
+        else None,
+        restart_gap_s=rng.choice([0.0, 30.0, 120.0]),
         events=tuple(events),
     )
 

@@ -55,6 +55,40 @@ class ChargerSpec:
 
 
 @dataclass(frozen=True)
+class LoadSpec:
+    name: str
+    rated_w: float
+    shed_order: int = 1
+    power_entity: bool = True
+    cycle_on_min: float | None = None
+    cycle_off_min: float | None = None
+    min_off_min: float = 5
+    max_off_min: float = 60
+    min_on_min: float = 15
+    unavailable: tuple[tuple[datetime, datetime], ...] = ()
+    by_hand: tuple[tuple[datetime, bool], ...] = ()
+
+
+@dataclass(frozen=True)
+class ThermostatSpec:
+    name: str
+    rated_w: float
+    shed_order: int = 1
+    target: float = 21.0
+    room: float = 21.0
+    outdoor: float = -5.0
+    turn_down: float = 3.0
+    setback: float | None = None
+    lowest_room: float = 16.0
+    max_down_min: float = 60
+    min_normal_min: float = 15
+    power_entity: bool = False
+    unavailable: tuple[tuple[datetime, datetime], ...] = ()
+    target_by_hand: tuple[tuple[datetime, float], ...] = ()
+    mode_by_hand: tuple[tuple[datetime, str], ...] = ()
+
+
+@dataclass(frozen=True)
 class EventSpec:
     start: datetime
     end: datetime
@@ -84,6 +118,11 @@ class Scenario:
     chargers: tuple[ChargerSpec, ...] = ()
     circuits: tuple[CircuitSpec, ...] = ()
     at_risk_first: bool = True
+    loads: tuple[LoadSpec, ...] = ()
+    thermostats: tuple[ThermostatSpec, ...] = ()
+    shed_after_pause: bool = False
+    restart_at: datetime | None = None
+    restart_gap_s: float = 0.0
     events: tuple[EventSpec, ...] = ()
     expect: dict[str, Any] = field(default_factory=dict)
 
@@ -117,6 +156,59 @@ def _car(data: dict[str, Any], start: datetime, tz: ZoneInfo) -> CarSpec:
         reports_soc=bool(data.get("reports_soc", True)),
         assumed=float(data.get("assumed", 40)),
         not_before=time.fromisoformat(str(data["not_before"])) if "not_before" in data else None,
+    )
+
+
+def _windows(items: Any, start: datetime, tz: ZoneInfo) -> tuple[tuple[datetime, datetime], ...]:
+    out = []
+    for item in items or []:
+        at = resolve_time(item["at"], start, tz)
+        out.append((at, at + timedelta(minutes=float(item["for_minutes"]))))
+    return tuple(out)
+
+
+def _load(data: dict[str, Any], start: datetime, tz: ZoneInfo, index: int) -> LoadSpec:
+    cycle = data.get("cycle", {})
+    return LoadSpec(
+        name=str(data["name"]),
+        rated_w=float(data["rated_w"]),
+        shed_order=int(data.get("shed_order", index + 1)),
+        power_entity=bool(data.get("power_entity", True)),
+        cycle_on_min=float(cycle["on_minutes"]) if cycle else None,
+        cycle_off_min=float(cycle["off_minutes"]) if cycle else None,
+        min_off_min=float(data.get("min_off_minutes", 5)),
+        max_off_min=float(data.get("max_off_minutes", 60)),
+        min_on_min=float(data.get("min_on_minutes", 15)),
+        unavailable=_windows(data.get("unavailable"), start, tz),
+        by_hand=tuple(
+            (resolve_time(h["at"], start, tz), bool(h["turned_on"]))
+            for h in data.get("by_hand", [])
+        ),
+    )
+
+
+def _thermostat(data: dict[str, Any], start: datetime, tz: ZoneInfo, index: int) -> ThermostatSpec:
+    return ThermostatSpec(
+        name=str(data["name"]),
+        rated_w=float(data["rated_w"]),
+        shed_order=int(data.get("shed_order", index + 1)),
+        target=float(data.get("target", 21)),
+        room=float(data.get("room", data.get("target", 21))),
+        outdoor=float(data.get("outdoor", -5)),
+        turn_down=float(data.get("turn_down", 3)),
+        setback=float(data["setback"]) if "setback" in data else None,
+        lowest_room=float(data.get("lowest_room", 16)),
+        max_down_min=float(data.get("max_down_minutes", 60)),
+        min_normal_min=float(data.get("min_normal_minutes", 15)),
+        power_entity=bool(data.get("power_entity", False)),
+        unavailable=_windows(data.get("unavailable"), start, tz),
+        target_by_hand=tuple(
+            (resolve_time(h["at"], start, tz), float(h["target"]))
+            for h in data.get("target_by_hand", [])
+        ),
+        mode_by_hand=tuple(
+            (resolve_time(h["at"], start, tz), str(h["mode"])) for h in data.get("mode_by_hand", [])
+        ),
     )
 
 
@@ -182,6 +274,14 @@ def scenario_from_dict(data: dict[str, Any]) -> Scenario:
             for c in data.get("circuits", [])
         ),
         at_risk_first=bool(data.get("at_risk_first", True)),
+        loads=tuple(_load(d, start, tz, i) for i, d in enumerate(data.get("loads", []))),
+        thermostats=tuple(
+            _thermostat(d, start, tz, len(data.get("loads", [])) + i)
+            for i, d in enumerate(data.get("thermostats", []))
+        ),
+        shed_after_pause=bool(data.get("shed_after_pause", False)),
+        restart_at=resolve_time(data["restart_at"], start, tz) if "restart_at" in data else None,
+        restart_gap_s=float(data.get("restart_gap_s", 0)),
         events=tuple(events),
         expect=dict(data.get("expect", {})),
     )

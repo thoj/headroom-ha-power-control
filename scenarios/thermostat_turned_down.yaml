@@ -1,0 +1,35 @@
+# A peak turns two thermostats down: the living room by 3 °C, the bedroom to its 17 °C
+# setback. The living room reaches its 20.5 °C floor and is restored at once; both end
+# at exactly the targets they had. Covers T2, T3 and T7.
+name: thermostat turned down
+start: "2026-01-15T17:00:00"
+end: "21:00"
+hour_budget_kwh: 10
+house_base_w: 2000
+chargers:
+  - name: garage
+    car: {capacity_kwh: 60, charge: 50, target: 80, ready_by: "07:00"}
+thermostats:
+  - name: living room
+    rated_w: 2000
+    shed_order: 1
+    target: 21
+    room: 20.9
+    outdoor: -15
+    lowest_room: 20.5
+  - name: bedroom
+    rated_w: 1500
+    shed_order: 2
+    target: 20
+    room: 19.9
+    outdoor: -15
+    setback: 17
+events:
+  - at: "17:30"
+    house_load_w: 5500
+    for_minutes: 90
+expect:
+  hours_over_budget: 0
+  min_sheds: 2
+  thermostat_target_at_end: {living room: 21, bedroom: 20}
+  nothing_off_at_end: true
