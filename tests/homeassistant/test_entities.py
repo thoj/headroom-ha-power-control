@@ -319,6 +319,19 @@ async def test_O12_D5_the_charger_state_carries_its_car_and_the_latest_changes_b
     assert change["to_a"] == 11
 
 
+async def test_E4_each_item_device_hangs_under_the_home_device(
+    hass: HomeAssistant, meter: dict[str, str], easee_calls: Calls, freezer: FrozenDateTimeFactory
+) -> None:
+    entry = await _home(hass, meter, freezer)
+    registry = dr.async_get(hass)
+    home = registry.async_get_device(identifiers={("headroom", entry.entry_id)})
+    assert home is not None
+    for sub in entry.subentries.values():
+        device = registry.async_get_device(identifiers={("headroom", sub.subentry_id)})
+        assert device is not None and device.via_device_id == home.id
+        assert sub.subentry_id in device.config_entries_subentries[entry.entry_id]
+
+
 async def test_D4_over_budget_once_nothing_more_can_be_reduced_and_safe_mode(
     hass: HomeAssistant, meter: dict[str, str], easee_calls: Calls, freezer: FrozenDateTimeFactory
 ) -> None:

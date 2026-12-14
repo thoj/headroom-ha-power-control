@@ -68,11 +68,17 @@ def circuits(config: ControlConfig) -> tuple[Circuit, ...]:
     return found
 
 
+def _name(chargers: tuple[ChargerConfig, ...]) -> str:
+    """A circuit is named after its chargers in the log: "Høyre and Venstre", not its id."""
+    names = [c.name for c in chargers]
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
 def _circuits(config: ControlConfig) -> tuple[Circuit, ...]:
     found = [
-        Circuit(c.id, c.id, math.floor(c.rated_current_a + 1e-9), config.chargers_on(c.id))
+        Circuit(c.id, _name(config.chargers_on(c.id)), math.floor(c.rated_current_a + 1e-9), on)
         for c in config.circuits
-        if config.chargers_on(c.id)
+        if (on := config.chargers_on(c.id))
     ]
     found += [
         Circuit(circuit_id_of(c), c.name, c.max_current_a, (c,))
@@ -151,6 +157,11 @@ def renew_after(ttl: timedelta) -> timedelta:
     return ttl - min(TTL_RENEW_BEFORE, ttl / 3)
 
 
+def _renew_age(config: ControlConfig) -> timedelta:
+    """U8 in real time: the renewal age, scaled with a short window (N9)."""
+    return renew_after(config.circuit_ttl) * (config.ttl_minute / timedelta(minutes=1))
+
+
 def circuit_command(
     config: ControlConfig,
     circuit: Circuit,
@@ -176,7 +187,7 @@ def circuit_command(
         reason = f"Safety net set for {circuit.name}: {_amps(want)} for {ttl} min"
     elif cst.sent_a is not None and cst.sent_a != want:
         reason = f"Circuit limit for {circuit.name} set to {_amps(want)}"
-    elif net and cst.sent_at is not None and now - cst.sent_at >= renew_after(config.circuit_ttl):
+    elif net and cst.sent_at is not None and now - cst.sent_at >= _renew_age(config):
         reason = f"Safety net renewed for {circuit.name}: {_amps(want)} for {ttl} min"  # U8
     else:
         cst.resend_reason = None

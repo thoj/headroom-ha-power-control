@@ -287,6 +287,16 @@ class ControlConfig:
         if self.circuit_ttl < timedelta(minutes=2) or self.circuit_ttl % timedelta(minutes=1):
             raise ValueError("the circuit time to live must be whole minutes, at least 2")
 
+    @property
+    def ttl_minute(self) -> timedelta:
+        """N9, U6: how long one minute of the circuit time to live lasts.
+
+        A real minute with the normal one hour window. The short window of the level 4 tests
+        shortens it in step, so the stand-in charger can let a safety net run out within the
+        test while the addon still sends the same number of minutes.
+        """
+        return timedelta(minutes=1) * (self.budget.window / timedelta(hours=1))
+
     def chargers_on(self, circuit_id: str) -> tuple[ChargerConfig, ...]:
         """The chargers on one circuit, in the order added."""
         return tuple(c for c in self.chargers if c.circuit_id == circuit_id)

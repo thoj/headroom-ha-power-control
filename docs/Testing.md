@@ -48,7 +48,7 @@ The test environment is started fresh for every run and has four parts:
 
 - **Home Assistant:** the official container at a pinned version, started from a prepared config folder. The folder holds the addon, the stand-ins, and a test user with an access token.
 - **MQTT broker:** a Mosquitto container. The test publishes the same discovery and state messages as an amsleser.no reader, so the meter entities are created the real way.
-- **Stand-in Easee:** a small custom integration that takes the place of the real Easee integration. It offers the same actions and the status, power and limit entities, records every call, and counts down the time to live.
+- **Stand-in Easee:** a small custom integration that takes the place of the real Easee integration. It offers the same actions and the status, power and limit entities, records every call, and counts down the time to live. Inside it runs the simulator's charger, circuit and car, so it behaves as the probes showed, and like a real charger it keeps its limits through a Home Assistant restart.
 - **Loads and thermostats:** template switches and generic thermostats, both built into Home Assistant.
 
 The tests are ordinary pytest tests that talk to the instance from outside:
@@ -64,7 +64,7 @@ Home Assistant's REST API covers steps 2 and 4. Every request carries an access 
 A real instance runs in real time, so an hour cannot be skipped. Two things keep the run short:
 
 - **Short window:** the addon has an advanced setting for the budget window length, and these tests set it to 2 minutes.
-- **Fast charger:** the stand-in charger counts its time to live in seconds.
+- **Fast charger:** the stand-in charger counts a minute of time to live as the window divided by 60, 2 s with the 2 minute window. The addon shortens its renewal in step (N9), so a safety net of 15 minutes runs out after 30 s once the addon stops.
 
 This level proves what the lower levels cannot:
 
@@ -121,8 +121,8 @@ A release needs every automated level green and the level 5 probes passed on the
 
 ## Open points
 
-- [ ] What is the simplest way to give the Docker instance a test user and token: a prepared storage folder, or Home Assistant's onboarding API?
-- [ ] Should the stand-in Easee integration live in this repository, or be shared as its own project?
+- [x] What is the simplest way to give the Docker instance a test user and token: a prepared storage folder, or Home Assistant's onboarding API? **Decided, step 4 trial:** the onboarding API. A fresh instance answers in about 6 s, onboarding gives the user and an access token in 3 s more, and the token still works after a real restart. Nothing has to be prepared but `configuration.yaml`.
+- [x] Should the stand-in Easee integration live in this repository, or be shared as its own project? **Decided, step 4:** in this repository, under `tests/docker/standin/`, as the repository layout in Implementation.md has it. It only has to match what Headroom uses.
 - [ ] Who owns the level 5 run before each release, and on which home?
 
 ## Sources

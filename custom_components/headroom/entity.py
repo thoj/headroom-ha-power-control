@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -49,7 +50,6 @@ class HeadroomEntity(Entity):
                 name=item.title,
                 manufacturer="Headroom",
                 model=item.type.capitalize(),
-                via_device=(DOMAIN, entry_id),
             )
 
     async def async_added_to_hass(self) -> None:
@@ -68,6 +68,35 @@ def add_per_item(
 ) -> None:
     """Add the home's entities, then each item's under its subentry (E2)."""
     runtime: HeadroomRuntime = entry.runtime_data
+    _link_devices(hass, runtime)
     add(list(make(runtime, HOME, "home")))
     for item in runtime.items:
         add(list(make(runtime, item.id, item.type)), config_subentry_id=item.id)
+
+
+def _link_devices(hass: HomeAssistant, runtime: HeadroomRuntime) -> None:
+    """Each item's device hangs under the home's device.
+
+    Linked in the registry, since DeviceInfo's via_device is deprecated from Home Assistant
+    2026.12 while 2026.2, the oldest supported, has no via_device_id in DeviceInfo.
+    """
+    registry = dr.async_get(hass)
+    entry_id = runtime.entry.entry_id
+    home = registry.async_get_or_create(
+        config_entry_id=entry_id,
+        identifiers={(DOMAIN, entry_id)},
+        name="Headroom",
+        manufacturer="Headroom",
+        entry_type=DeviceEntryType.SERVICE,
+    )
+    for item in runtime.items:
+        device = registry.async_get_or_create(
+            config_entry_id=entry_id,
+            config_subentry_id=item.id,
+            identifiers={(DOMAIN, item.id)},
+            name=item.title,
+            manufacturer="Headroom",
+            model=item.type.capitalize(),
+        )
+        if device.via_device_id != home.id:
+            registry.async_update_device(device.id, via_device_id=home.id)

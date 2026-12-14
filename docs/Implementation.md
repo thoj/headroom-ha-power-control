@@ -97,13 +97,15 @@ Done in December 2026: 51 tests inside Home Assistant (tests/homeassistant) and 
 
 This step proves the addon on a real, untouched Home Assistant, with a stand-in charger and no real home involved.
 
-- [ ] Build the stand-in Easee integration, using what the probes in step 0 showed.
-- [ ] Build the publisher that sends meter values over MQTT the way the amsleser.no reader does.
-- [ ] Build the Docker setup with a prepared config folder, a test user and an access token.
-- [ ] Write the level 4 tests: setup through the API, a reduction within 15 seconds, a real restart, and the fallback when the addon stops.
-- [ ] Add level 4 to the pipeline: every pull request on the stable version, every night on the beta.
+- [x] Build the stand-in Easee integration, using what the probes in step 0 showed. It wraps the simulator's charger, circuit and car, so levels 2 and 4 share one model of the charger.
+- [x] Build the publisher that sends meter values over MQTT the way the amsleser.no reader does, with the discovery messages from its open firmware.
+- [x] Build the Docker setup with a prepared config folder, a test user and an access token. The user and token come from the onboarding API.
+- [x] Write the level 4 tests: setup through the API, a reduction within 15 seconds, a real restart, and the fallback when the addon stops.
+- [x] Add level 4 to the pipeline: every pull request on the stable version, every night on the beta. It also runs on every push to main, since changes land there directly.
 
 **Gate:** the level 4 tests pass on the stable version and on the beta.
+
+Level 4 found four things the lower levels could not: Home Assistant 2026.12 deprecates two calls Headroom made (`via_device` in device info, now linked through the device registry; `show_advanced_options`, still used for the window setting), a circuit was named by its Easee id in the log, and the stand-in had to keep its limits through a restart as a real charger does.
 
 ## Step 5: real home and release
 

@@ -25,7 +25,7 @@ The work follows [the implementation plan](docs/Implementation.md):
 | 1 | Control core and simulator: one charger under a fixed budget | Done |
 | 2 | Full control logic in simulation | Done except replaying a real winter month, which waits for the export: several chargers, shared circuits, cars and deadlines; loads and thermostats in one shed order; dynamic budget; phase switching and the safety net; limits-only mode, overrides and the master switch |
 | 3 | Home Assistant layer | Done: setup flow, entities, stored state, dry run, reason log, status card, English and Norwegian |
-| 4 | Home Assistant in Docker | Not started |
+| 4 | Home Assistant in Docker | Level 4 tests pass on 2026.12.2; in CI on every push, nightly on the beta |
 | 5 | Real home and release | Not started |
 
 Specifications: [requirements](docs/requirements.md), [simulation](docs/Simulation.md),
@@ -44,6 +44,7 @@ tests/unit/                   level 1
 tests/simulation/             level 2
 tests/homeassistant/          level 3, inside Home Assistant's test framework
 tests/card/                   level 3, the status card in Node
+tests/docker/                 level 4: Home Assistant in Docker, stand-in reader and Easee charger
 tools/traceability.py         lists must requirements that have no test
 tools/probe/                  real-charger probe script (step 0)
 custom_components/head_probe/  throwaway Home Assistant probe (step 0)
@@ -93,6 +94,15 @@ The card's tests need Node 22 or later:
 ```bash
 node --test tests/card/*.test.mjs
 ```
+
+Level 4 starts a throwaway Home Assistant and Mosquitto in Docker, sets everything up through
+the API and removes it again. It needs Docker with Compose and takes about two minutes:
+
+```bash
+.venv/bin/pip install -r requirements_docker_test.txt && .venv/bin/pytest tests/docker
+```
+
+`--ha-version beta` runs it against the Home Assistant beta.
 
 ## Licence
 

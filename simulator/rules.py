@@ -164,7 +164,7 @@ class RuleChecker:
             elif (
                 currents == last_currents
                 and last_ttl == command.ttl_minutes  # A safety net after a release is new.
-                and now - last_at < timedelta(minutes=command.ttl_minutes) / 2  # U8
+                and now - last_at < self.config.ttl_minute * command.ttl_minutes / 2  # U8
                 and "sent again" not in command.reason
             ):
                 raise RuleViolationError(

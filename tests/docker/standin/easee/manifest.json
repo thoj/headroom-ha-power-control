@@ -1,0 +1,10 @@
+{
+  "domain": "easee",
+  "name": "Easee (level 4 stand-in)",
+  "codeowners": ["@thoj"],
+  "config_flow": true,
+  "documentation": "https://github.com/thoj/headroom-ha-power-control/tree/main/tests/docker",
+  "iot_class": "local_push",
+  "requirements": [],
+  "version": "0.1.0"
+}

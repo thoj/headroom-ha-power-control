@@ -1,0 +1,134 @@
+"""Level 4: Headroom on a real, untouched Home Assistant in Docker (docs/Testing.md).
+
+The tests run in file order and share one home (conftest.py): the removal test is last.
+"""
+
+from __future__ import annotations
+
+import time
+from datetime import UTC, datetime
+
+from .conftest import HOUSE_W, Home
+from .harness import Instance, wait_for
+from .meter import POWER_ENTITY
+
+
+def _reductions(home: Home, since: datetime, below: float) -> list[datetime]:
+    """When the charger got a lower limit, or was paused, after ``since``."""
+    found = []
+    for call in home.calls():
+        at = datetime.fromisoformat(call["at"])
+        data = call["data"]
+        if at >= since and (
+            (call["service"] == "set_charger_dynamic_limit" and data["current"] < below)
+            or (call["service"] == "action_command" and data["action_command"] == "pause")
+        ):
+            found.append(at)
+    return found
+
+
+def _window_left_s(home: Home) -> float:
+    state = home.ha.state("sensor.headroom_hour_ends")
+    assert state is not None
+    return (datetime.fromisoformat(state["state"]) - datetime.now(UTC)).total_seconds()
+
+
+def test_N5_headroom_loads_on_an_untouched_home_assistant(ha: Instance) -> None:
+    assert ha.get("/api/config")["state"] == "RUNNING"
+    assert [e["state"] for e in ha.entries("mqtt")] == ["loaded"]
+
+
+def test_E1_E2_M1_set_up_through_the_api_with_the_meter_from_mqtt(home: Home) -> None:
+    ha = home.ha
+    (entry,) = ha.entries("headroom")
+    assert entry["state"] == "loaded"
+    meter = ha.state(POWER_ENTITY)
+    assert meter is not None and meter["attributes"]["unit_of_measurement"] == "W"
+    assert float(meter["state"]) >= HOUSE_W  # The real path: MQTT, entity, Headroom.
+    status = wait_for(
+        lambda: (
+            (s := ha.state("sensor.headroom_status"))
+            and s["state"] not in ("unknown", "unavailable")
+            and s
+        ),
+        30,
+        "Headroom's status",
+    )
+    assert status["state"] in ("normal", "limiting")
+    # U7, C7: the setup actions reached the charger.
+    services = {c["service"] for c in home.calls()}
+    assert {
+        "set_charger_phase_mode",
+        "set_circuit_offline_limit",
+        "set_circuit_dynamic_limit",
+    } <= services
+    # The charger is held at its 16 A maximum or below, never by a max limit action (C4).
+    wait_for(
+        lambda: (home.number("sensor.garage_dynamic_charger_limit") or 99) <= 16, 30, "16 A or less"
+    )
+    assert not any("max_limit" in c["service"] for c in home.calls())
+
+
+def test_K3_U3_a_reduction_reaches_the_charger_within_15_seconds(home: Home) -> None:
+    before = home.number("sensor.garage_dynamic_charger_limit")
+    assert before is not None and before >= 10
+    # Early in a window, so 12 kW plus the charger's 6.4 kW projects over the budget at once.
+    # Late in one the budget has room left, and holding back is right (B3).
+    wait_for(lambda: _window_left_s(home) > 100, 130, "the start of a window")
+    overloaded = home.reader.set_house(12000.0)
+    lower = wait_for(lambda: _reductions(home, overloaded, before), 20, "a reduction", interval=0.2)
+    took = (lower[0] - overloaded).total_seconds()
+    assert took <= 15, f"the reduction took {took:.1f} s"
+    log = home.ha.get(f"/api/diagnostics/config_entry/{home.entry_id}")["data"]["reason_log"]
+    assert any(e["reason"].startswith(("Garage reduced", "Garage paused")) for e in log)  # N4
+
+
+def test_N3_state_survives_a_real_restart(home: Home) -> None:
+    ha = home.ha
+    home.reader.set_house(HOUSE_W)
+    ha.call("number", "set_value", {"entity_id": "number.headroom_hour_budget", "value": 0.6})
+    wait_for(lambda: home.number("number.headroom_hour_budget") == 0.6, 10, "the new budget")
+    diagnostics = f"/api/diagnostics/config_entry/{home.entry_id}"
+    before = ha.get(diagnostics)["data"]
+    ha.restart()
+    wait_for(
+        lambda: ha.entries("headroom")[0]["state"] == "loaded", 60, "Headroom after the restart"
+    )
+    assert home.number("number.headroom_hour_budget") == 0.6  # A setting entity's change.
+    after = ha.get(diagnostics)["data"]
+    totals = list(before["state"]["hourly_totals"])
+    assert totals and all(t in after["state"]["hourly_totals"] for t in totals)  # The windows.
+    assert after["setup_sent"] == before["setup_sent"]  # C7: the phase mode is not sent again.
+    # Control resumes within one cycle: a new step runs within 10 s of Headroom loading.
+    stepped = after["state"]["last_step_at"]
+    wait_for(
+        lambda: ha.get(diagnostics)["data"]["state"]["last_step_at"] != stepped, 12, "a new step"
+    )
+    ha.call("number", "set_value", {"entity_id": "number.headroom_hour_budget", "value": 0.5})
+
+
+def test_U6_U7_the_circuit_falls_to_its_offline_limit_when_headroom_stops(home: Home) -> None:
+    ha = home.ha
+    wait_for(
+        lambda: (
+            (s := ha.state("sensor.garage_dynamic_circuit_limit")) and s["attributes"]["expires_at"]
+        ),
+        30,
+        "a safety net with a time to live",
+    )
+    ha.session.delete(
+        f"{ha.base}/api/config/config_entries/entry/{home.entry_id}", headers=ha._auth(), timeout=30
+    ).raise_for_status()
+    stopped = time.monotonic()
+    circuit = wait_for(
+        lambda: (
+            (s := ha.state("sensor.garage_dynamic_circuit_limit"))
+            and s["attributes"]["on_offline_limit"]
+            and s
+        ),
+        45,
+        "the time to live to run out",
+    )
+    assert time.monotonic() - stopped <= 35  # 15 minutes of 2 s, after the last renewal.
+    assert circuit["attributes"]["currents"] == [6, 6, 6]  # U7: the chargers' minimum.
+    wait_for(lambda: (home.number("sensor.garage_current") or 99) <= 6, 15, "the charger at 6 A")

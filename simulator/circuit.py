@@ -24,6 +24,7 @@ class SimCircuit:
     offline_a: tuple[int, int, int] | None = None
     on_offline: bool = False
     expired_at: datetime | None = None  # When the time to live last ran out.
+    ttl_minute: timedelta = timedelta(minutes=1)  # Shorter with a short window (N9).
     # Worked out again only when a limit changes: chargers ask many times per tick.
     _limits: tuple[float, float, float] = field(init=False, repr=False)
     _phases: int = field(init=False, repr=False)
@@ -50,7 +51,7 @@ class SimCircuit:
 
     def set_dynamic(self, currents: tuple[int, int, int], ttl_minutes: int, now: datetime) -> None:
         self.dynamic_a = currents
-        self.expires_at = now + timedelta(minutes=ttl_minutes) if ttl_minutes > 0 else None
+        self.expires_at = now + self.ttl_minute * ttl_minutes if ttl_minutes > 0 else None
         self.on_offline = False
         self._changed()
 

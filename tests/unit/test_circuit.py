@@ -360,3 +360,29 @@ def test_U8_a_short_time_to_live_is_renewed_at_two_thirds_of_it() -> None:
     bay.run(7)
     times = [at - T0 for at, _ in bay.circuit_sent()]
     assert times == [timedelta(0), timedelta(minutes=2), timedelta(minutes=4), timedelta(minutes=6)]
+
+
+def test_U6_U8_N9_a_short_window_shortens_the_safety_net_in_step() -> None:
+    """The level 4 tests use a 2 minute window: a time to live minute lasts 2 s there."""
+    config = ControlConfig(BudgetConfig(10.0, window=timedelta(minutes=2)), (GARAGE,))
+    assert config.ttl_minute == timedelta(seconds=2)
+    assert cfg().ttl_minute == timedelta(minutes=1)  # Every real home.
+    bay = Bay(config, 2000, limit=16)
+    bay.run(1.5)
+    sent = bay.circuit_sent()
+    assert [c.ttl_minutes for _, c in sent] == [15] * len(sent)  # Still 15 to the charger.
+    times = [at - T0 for at, _ in sent]
+    assert times[:4] == [timedelta(seconds=s) for s in (0, 20, 40, 60)]  # 10 of 15 "minutes".
+
+
+def test_N4_a_circuit_is_named_after_its_chargers_in_the_log() -> None:
+    def named(*names: str) -> str:
+        chargers = tuple(ChargerConfig(n.lower(), n, circuit_id="522981") for n in names)
+        config = ControlConfig(
+            BudgetConfig(10.0), chargers, circuits=(CircuitConfig("522981", 20),)
+        )
+        return circuits(config)[0].name
+
+    assert named("Garage") == "Garage"
+    assert named("Høyre", "Venstre") == "Høyre and Venstre"  # Not "522981".
+    assert named("A", "B", "C") == "A, B and C"

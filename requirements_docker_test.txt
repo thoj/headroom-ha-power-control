@@ -1,0 +1,4 @@
+# Level 4 tests (tests/docker): they talk to Home Assistant and Mosquitto from outside.
+pytest==8.*
+requests==2.*
+paho-mqtt==2.*

@@ -182,6 +182,7 @@ def _circuits(scenario: Scenario, chargers: dict[str, SimEaseeCharger]) -> dict[
             slug(c.name),
             c.rated_current_a,
             [slug(ch.name) for ch in scenario.chargers if ch.circuit == c.name],
+            ttl_minute=scenario.window / 60,
         )
         for c in scenario.circuits
     }
@@ -189,7 +190,7 @@ def _circuits(scenario: Scenario, chargers: dict[str, SimEaseeCharger]) -> dict[
         cid = slug(spec.name)
         if spec.circuit is None:
             found[f"charger:{cid}"] = SimCircuit(
-                f"charger:{cid}", float(spec.hardware_max_a), [cid]
+                f"charger:{cid}", float(spec.hardware_max_a), [cid], ttl_minute=scenario.window / 60
             )
     for circuit in found.values():
         for cid in circuit.chargers:

@@ -1,0 +1,23 @@
+# Level 4 (docs/Testing.md): a throwaway Home Assistant and Mosquitto. The tests start it with
+# a fresh copy of config/ for every run (tests/docker/conftest.py); it is not for daily use.
+name: headroom-level4
+
+services:
+  homeassistant:
+    image: ghcr.io/home-assistant/home-assistant:${HA_VERSION:-2026.12.2}
+    environment:
+      TZ: Europe/Oslo
+    volumes:
+      - ${HA_CONFIG_DIR:?the tests set HA_CONFIG_DIR}:/config
+      - ../../custom_components/headroom:/config/custom_components/headroom:ro
+    ports:
+      - "127.0.0.1:${HA_PORT:-18123}:8123"
+    depends_on:
+      - mosquitto
+
+  mosquitto:
+    image: eclipse-mosquitto:2
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    ports:
+      - "127.0.0.1:${MQTT_PORT:-11883}:1883"

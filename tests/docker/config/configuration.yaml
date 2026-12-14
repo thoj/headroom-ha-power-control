@@ -1,0 +1,48 @@
+# Level 4 Home Assistant. Copied fresh for every run. MQTT, the stand-in Easee charger and
+# Headroom are set up by the tests through their config flows, the way the UI does it.
+default_config:
+
+logger:
+  default: warning
+  logs:
+    custom_components.headroom: debug
+    custom_components.easee: debug
+    homeassistant.components.mqtt: info
+
+# Loads and thermostats (docs/Testing.md, level 4): built into Home Assistant.
+input_boolean:
+  water_heater:
+    name: Water heater relay
+    initial: true
+  floor_heat:
+    name: Bathroom floor relay
+    initial: true
+
+template:
+  - switch:
+      - name: Water heater
+        unique_id: level4_water_heater
+        state: "{{ is_state('input_boolean.water_heater', 'on') }}"
+        turn_on:
+          action: input_boolean.turn_on
+          target:
+            entity_id: input_boolean.water_heater
+        turn_off:
+          action: input_boolean.turn_off
+          target:
+            entity_id: input_boolean.water_heater
+  - sensor:
+      - name: Bathroom temperature
+        unique_id: level4_bathroom_temperature
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state: "21.0"
+
+climate:
+  - platform: generic_thermostat
+    name: Bathroom floor
+    unique_id: level4_bathroom_floor
+    heater: input_boolean.floor_heat
+    target_sensor: sensor.bathroom_temperature
+    target_temp: 23
+    initial_hvac_mode: heat

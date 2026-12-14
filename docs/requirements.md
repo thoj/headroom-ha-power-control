@@ -321,7 +321,7 @@ A Home Assistant card is a small JavaScript element that receives its settings a
 - **N6 (must)** The addon works with at least 4 chargers, 20 loads and 20 thermostats.
 - **N7 (should)** The UI is available in English and Norwegian.
 - **N8 (must)** A dry-run mode calculates and logs every action but sends nothing to chargers, loads or thermostats.
-- **N9 (must)** The budget window length is an advanced setting, so tests against a real instance can use a window of 2 minutes.
+- **N9 (must)** The budget window length is an advanced setting, so tests against a real instance can use a window of 2 minutes. The safety net's timing shortens in step: a minute of the circuit time to live lasts the window divided by 60, so 2 s with a 2 minute window. The addon still sends 15 minutes; a stand-in charger told the same scale lets it run out after 30 s, renewed after 20 s. With the normal 60 minute window nothing changes.
 
 ## Out of scope for version 1
 
