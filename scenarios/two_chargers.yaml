@@ -1,0 +1,22 @@
+# Two chargers under one budget. Garage (priority 1) gets the headroom first; Drive
+# (priority 2) is reduced first and paused first when the evening peak leaves room for
+# only one minimum. Covers C13 and C14.
+name: two chargers, one budget
+start: "2026-01-15T17:00:00"
+end: "21:00"
+hour_budget_kwh: 10
+house_base_w: 2000
+chargers:
+  - name: garage
+    priority: 1
+    car: {capacity_kwh: 100, charge: 10, target: 100}
+  - name: drive
+    priority: 2
+    car: {capacity_kwh: 100, charge: 10, target: 100}
+events:
+  - at: "18:00"
+    house_load_w: 4000
+    for_minutes: 60
+expect:
+  hours_over_budget: 0
+  priority_respected: true

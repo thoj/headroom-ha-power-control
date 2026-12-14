@@ -47,6 +47,25 @@ STEP_SCOPE: dict[int, set[str]] = {
         "R7",
         "N5",
     },
+    # Step 2 grows part by part (docs/Implementation.md); part 1: several chargers and cars.
+    2: {
+        "C13",
+        "C14",
+        "C15",
+        "C16",
+        "C21",
+        "S1",
+        "S2",
+        "S3",
+        "S4",
+        "S5",
+        "S6",
+        "S7",
+        "S8",
+        "S9",
+        "S10",
+        "S11",
+    },
 }
 
 

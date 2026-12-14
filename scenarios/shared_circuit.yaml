@@ -1,0 +1,21 @@
+# Høyre and Venstre on one 20 A circuit, as on the probe home. The budget has room for
+# both at 16 A, but the circuit does not: the limits handed out must add up to 20 A or less,
+# with Høyre (priority 1) getting the larger share.
+name: two chargers on one circuit
+start: "2026-01-15T22:00:00"
+end: "02:00"
+hour_budget_kwh: 20
+house_base_w: 1500
+circuits:
+  - {name: shared, rated_current_a: 20}
+chargers:
+  - name: hoyre
+    circuit: shared
+    car: {capacity_kwh: 100, charge: 10, target: 100}
+  - name: venstre
+    circuit: shared
+    car: {capacity_kwh: 100, charge: 10, target: 100}
+expect:
+  hours_over_budget: 0
+  circuit_limits_kept: true
+  priority_respected: true

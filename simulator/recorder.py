@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from custom_components.headroom.core.model import Command
+from custom_components.headroom.core.model import ChargerCommand
 
 
 @dataclass(frozen=True)
@@ -17,6 +17,7 @@ class ChargerRow:
     current_a: int
     power_w: float
     soc_pct: float | None
+    deadline: str | None = None
 
 
 @dataclass(frozen=True)
@@ -37,7 +38,7 @@ class SentCommand:
     """A command and whether it lowered or raised what the charger had."""
 
     time: datetime
-    command: Command
+    command: ChargerCommand
     reduction: bool
     increase: bool
 
@@ -60,6 +61,7 @@ class Recorder:
     sent: list[SentCommand] = field(default_factory=list)
     energy_to_car_kwh: dict[str, float] = field(default_factory=dict)
     updates_per_charger: dict[str, int] = field(default_factory=dict)
+    notifications: list[tuple[datetime, str]] = field(default_factory=list)
 
     def figures(self, budget_kwh: float, deadlines_met: dict[str, bool]) -> Figures:
         totals = list(self.window_totals.values())
@@ -93,6 +95,7 @@ class Recorder:
                     f"{cid}_current_a",
                     f"{cid}_power_w",
                     f"{cid}_soc_pct",
+                    f"{cid}_deadline",
                 ]
             writer.writerow([*header, "commands"])
             for row in self.rows:
@@ -114,8 +117,9 @@ class Recorder:
                             c.current_a,
                             round(c.power_w),
                             None if c.soc_pct is None else round(c.soc_pct, 2),
+                            c.deadline,
                         ]
                         if c
-                        else [None] * 5
+                        else [None] * 6
                     )
                 writer.writerow([*values, " | ".join(row.commands)])

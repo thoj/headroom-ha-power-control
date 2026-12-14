@@ -11,13 +11,22 @@ import random
 import sys
 import time
 from datetime import date, datetime, timedelta
+from datetime import time as clock_time
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from custom_components.headroom.core.model import PhaseMode
 
 from .runner import RunResult, run_scenario
-from .scenario import DEFAULT_TIMEZONE, CarSpec, ChargerSpec, EventSpec, MeterSpec, Scenario
+from .scenario import (
+    DEFAULT_TIMEZONE,
+    CarSpec,
+    ChargerSpec,
+    CircuitSpec,
+    EventSpec,
+    MeterSpec,
+    Scenario,
+)
 
 
 def generate(seed: int) -> Scenario:
@@ -39,8 +48,15 @@ def generate(seed: int) -> Scenario:
             )
         )
 
+    count = rng.choice([1, 1, 2, 2, 3])
+    # Two or more chargers often share one circuit, as on the probe home.
+    circuits = (
+        (CircuitSpec("shared", rng.choice([16.0, 20.0, 25.0])),)
+        if count > 1 and (rng.random() < 0.5)
+        else ()
+    )
     chargers = []
-    for index in range(rng.choice([1, 1, 2])):
+    for index in range(count):
         phase_mode = rng.choice([PhaseMode.ONE, PhaseMode.THREE])
         min_a = rng.choice([6, 6, 6, 8])
         chargers.append(
@@ -50,7 +66,7 @@ def generate(seed: int) -> Scenario:
                 voltage=rng.choice([230, 400]),
                 min_current_a=min_a,
                 max_current_a=max(min_a, rng.choice([10, 16, 25, 32])),
-                priority=index + 1,
+                priority=rng.choice([index + 1, 1]),
                 hardware_max_a=32,
                 apply_delay_s=rng.uniform(1, 8),
                 car=CarSpec(
@@ -58,9 +74,16 @@ def generate(seed: int) -> Scenario:
                     charge=rng.uniform(10, 70),
                     target=rng.uniform(80, 100),
                     plug_in=start + timedelta(minutes=rng.randrange(7 * 60)),
-                    max_current_a=rng.choice([16, 32]),
+                    max_current_a=rng.choice([10, 16, 32]),
                     phases=rng.choice([1, 3, 3]),
+                    ready_by=start + timedelta(hours=rng.uniform(12, 16)),
+                    reports_soc=rng.random() < 0.6,
+                    assumed=rng.uniform(20, 60),
+                    not_before=clock_time(rng.choice([20, 21, 22, 23]), 0)
+                    if rng.random() < 0.2
+                    else None,
                 ),
+                circuit="shared" if circuits else None,
             )
         )
 
@@ -78,6 +101,8 @@ def generate(seed: int) -> Scenario:
             clock_offset_s=rng.uniform(-90, 5),
         ),
         chargers=tuple(chargers),
+        circuits=circuits,
+        at_risk_first=rng.random() < 0.8,
         events=tuple(events),
     )
 

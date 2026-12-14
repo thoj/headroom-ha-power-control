@@ -8,7 +8,7 @@ import pytest
 from custom_components.headroom.core import ControlState
 from custom_components.headroom.core.state import ChargerState
 
-from .helpers import T0, charging, config, run_constant
+from .helpers import T0, charging, config, garage, run_constant
 
 
 def test_R5_state_round_trips_through_json() -> None:
@@ -39,3 +39,14 @@ def test_N3_restart_mid_hour_keeps_energy_so_far() -> None:
         cfg, T0 + timedelta(minutes=30, seconds=10), timedelta(minutes=10), 3600, {}, state=restored
     )
     assert after.status.energy_kwh == pytest.approx(3.6 * (40 * 60 + 10) / 3600)
+
+
+def test_N3_assumed_charge_survives_a_restart() -> None:
+    from custom_components.headroom.core import CarConfig, CarReading, Readings, step
+
+    cfg = config(10.0, [garage(car_id="car")], cars=(CarConfig("car", "Car", capacity_kwh=60),))
+    reading = Readings(T0, None, {"g": charging(16)}, {"car": CarReading(70, None, 55, T0)})
+    state = step(cfg, ControlState(), reading).state
+    restored = ControlState.from_dict(json.loads(json.dumps(state.to_dict())))
+    assert restored == state
+    assert restored.car("car").assumed_base_pct == 55

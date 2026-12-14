@@ -29,6 +29,15 @@ class CarSpec:
     max_current_a: int = 32
     phases: int = 3
     efficiency: float = 0.9
+    reports_soc: bool = True
+    assumed: float = 40.0
+    not_before: time | None = None
+
+
+@dataclass(frozen=True)
+class CircuitSpec:
+    name: str
+    rated_current_a: float
 
 
 @dataclass(frozen=True)
@@ -42,6 +51,7 @@ class ChargerSpec:
     hardware_max_a: int = 32
     apply_delay_s: float = 3.0
     car: CarSpec | None = None
+    circuit: str | None = None
 
 
 @dataclass(frozen=True)
@@ -72,6 +82,8 @@ class Scenario:
     house_base_w: float = 1000.0
     meter: MeterSpec = MeterSpec()
     chargers: tuple[ChargerSpec, ...] = ()
+    circuits: tuple[CircuitSpec, ...] = ()
+    at_risk_first: bool = True
     events: tuple[EventSpec, ...] = ()
     expect: dict[str, Any] = field(default_factory=dict)
 
@@ -102,6 +114,9 @@ def _car(data: dict[str, Any], start: datetime, tz: ZoneInfo) -> CarSpec:
         max_current_a=int(data.get("max_current_a", 32)),
         phases=int(data.get("phases", 3)),
         efficiency=float(data.get("efficiency", 0.9)),
+        reports_soc=bool(data.get("reports_soc", True)),
+        assumed=float(data.get("assumed", 40)),
+        not_before=time.fromisoformat(str(data["not_before"])) if "not_before" in data else None,
     )
 
 
@@ -125,6 +140,7 @@ def scenario_from_dict(data: dict[str, Any]) -> Scenario:
             hardware_max_a=int(c.get("hardware_max_a", 32)),
             apply_delay_s=float(c.get("apply_delay_s", 3.0)),
             car=_car(c["car"], start, tz) if c.get("car") else None,
+            circuit=str(c["circuit"]) if "circuit" in c else None,
         )
         for i, c in enumerate(data.get("chargers", []))
     )
@@ -161,6 +177,11 @@ def scenario_from_dict(data: dict[str, Any]) -> Scenario:
         house_base_w=float(data.get("house_base_w", 1000)),
         meter=meter,
         chargers=chargers,
+        circuits=tuple(
+            CircuitSpec(str(c["name"]), float(c["rated_current_a"]))
+            for c in data.get("circuits", [])
+        ),
+        at_risk_first=bool(data.get("at_risk_first", True)),
         events=tuple(events),
         expect=dict(data.get("expect", {})),
     )

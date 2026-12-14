@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import sys
 import time
 from pathlib import Path
+
+import pytest
 
 from simulator.random_runs import generate, run_seed
 from simulator.runner import run_scenario
@@ -23,6 +26,10 @@ def test_R6_same_seed_gives_same_run() -> None:
     assert first.figures == second.figures
 
 
+@pytest.mark.skipif(
+    sys.gettrace() is not None or "coverage" in sys.modules,
+    reason="a traced run (coverage, debugger) cannot measure speed",
+)
 def test_simulated_day_runs_in_under_a_second() -> None:
     scenario = scenario_from_dict(
         {

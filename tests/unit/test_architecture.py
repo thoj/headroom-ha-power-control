@@ -6,7 +6,17 @@ import ast
 from pathlib import Path
 
 CORE = Path(__file__).resolve().parents[2] / "custom_components" / "headroom" / "core"
-STDLIB_ALLOWED = {"__future__", "collections", "dataclasses", "datetime", "enum", "math", "typing"}
+STDLIB_ALLOWED = {
+    "__future__",
+    "collections",
+    "copy",
+    "itertools",
+    "dataclasses",
+    "datetime",
+    "enum",
+    "math",
+    "typing",
+}
 
 
 def _imports(path: Path) -> list[tuple[str, int]]:

@@ -13,9 +13,11 @@ from datetime import datetime, timedelta
 
 from custom_components.headroom.core.charger import current_limit_a
 from custom_components.headroom.core.model import (
+    ChargerCommand,
     ChargerReading,
     Command,
     ControlConfig,
+    Notify,
     PauseCharger,
     SetChargerLimit,
 )
@@ -43,11 +45,12 @@ class RuleChecker:
         readings: Mapping[str, ChargerReading],
     ) -> None:
         """Rules about the commands sent in one step."""
-        by_charger: dict[str, list[Command]] = {}
+        by_charger: dict[str, list[ChargerCommand]] = {}
         for command in commands:
             if not command.reason.strip():
                 raise RuleViolationError(f"{now}: command without a reason: {command!r}")
-            by_charger.setdefault(command.charger_id, []).append(command)
+            if not isinstance(command, Notify):
+                by_charger.setdefault(command.charger_id, []).append(command)
 
         for charger_id, sent in by_charger.items():
             charger = self.config.charger(charger_id)

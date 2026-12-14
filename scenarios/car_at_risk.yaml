@@ -1,0 +1,19 @@
+# Garage has priority 1, but its car needs little and is on track. Drive's car needs 47
+# kWh by 07:00, more than its 6 A minimum delivers, so it is at risk and moves ahead.
+# By priority alone Drive would get only 6 A until Garage's car is done, and miss.
+# Covers S9 and S10.
+name: car at risk of its deadline
+start: "2026-01-15T22:00:00"
+end: "07:30"
+hour_budget_kwh: 10
+house_base_w: 1000
+chargers:
+  - name: garage
+    priority: 1
+    car: {capacity_kwh: 60, charge: 53, target: 80, ready_by: "07:00"}
+  - name: drive
+    priority: 2
+    car: {capacity_kwh: 85, charge: 30, target: 80, ready_by: "07:00"}
+expect:
+  hours_over_budget: 0
+  car_ready: true

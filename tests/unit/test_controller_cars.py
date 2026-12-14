@@ -1,0 +1,326 @@
+"""Several chargers, circuits and cars in the control step (C13 to C16, S1 to S12)."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import datetime, time, timedelta
+
+import pytest
+
+from custom_components.headroom.core import (
+    BudgetConfig,
+    CarConfig,
+    CarReading,
+    ChargerConfig,
+    ChargerReading,
+    ChargerStatus,
+    CircuitConfig,
+    ControlConfig,
+    ControlState,
+    DeadlineStatus,
+    MeterReading,
+    Notify,
+    PauseCharger,
+    Readings,
+    SetChargerLimit,
+    StepResult,
+    step,
+)
+
+from .helpers import T0, TEN_S, charging
+
+CAR = CarConfig("car", "Tesla", capacity_kwh=60, ready_by=time(7))
+TWO = (ChargerConfig("g", "Garage", priority=1), ChargerConfig("d", "Drive", priority=2))
+
+
+def cfg(
+    *,
+    budget: float = 10.0,
+    chargers: tuple[ChargerConfig, ...] | None = None,
+    cars: tuple[CarConfig, ...] = (CAR,),
+    **kwargs: object,
+) -> ControlConfig:
+    if chargers is None:
+        chargers = (ChargerConfig("g", "Garage", car_id="car"),)
+    return ControlConfig(BudgetConfig(budget), chargers, cars=cars, **kwargs)  # type: ignore[arg-type]
+
+
+def run(
+    config: ControlConfig,
+    chargers: dict[str, ChargerReading],
+    *,
+    meter_w: float = 2000,
+    start: datetime = T0,
+    minutes: float = 0,
+    cars: dict[str, CarReading] | None = None,
+    state: ControlState | None = None,
+) -> tuple[ControlState, list[object], StepResult]:
+    state = state or ControlState()
+    sent: list[object] = []
+    now = start
+    result = None
+    while now <= start + timedelta(minutes=minutes):
+        result = step(
+            config, state, Readings(now, MeterReading(meter_w, now), chargers, cars or {})
+        )
+        state = result.state
+        sent += result.commands
+        now += TEN_S
+    assert result is not None
+    return state, sent, result
+
+
+# ---------------------------------------------------------------- configuration
+
+
+def test_config_rejects_unknown_circuit_and_car() -> None:
+    with pytest.raises(ValueError, match="unknown circuit"):
+        cfg(chargers=(ChargerConfig("g", "Garage", circuit_id="x"),))
+    with pytest.raises(ValueError, match="unknown car"):
+        cfg(chargers=(ChargerConfig("g", "Garage", car_id="x"),))
+
+
+def test_config_rejects_one_car_at_two_chargers() -> None:
+    with pytest.raises(ValueError, match="two chargers"):
+        cfg(chargers=(ChargerConfig("g", "G", car_id="car"), ChargerConfig("d", "D", car_id="car")))
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"capacity_kwh": 0},
+        {"capacity_kwh": 60, "target_pct": 40},
+        {"capacity_kwh": 60, "efficiency": 0.5},
+        {"capacity_kwh": 60, "assumed_soc_pct": 120},
+    ],
+)
+def test_car_config_is_checked(kwargs: dict[str, float]) -> None:
+    with pytest.raises(ValueError):
+        CarConfig("c", "Car", **kwargs)
+
+
+def test_circuit_config_is_checked() -> None:
+    with pytest.raises(ValueError):
+        CircuitConfig("c", 4)
+
+
+# ---------------------------------------------------------------- chargers
+
+
+def test_C14_lower_priority_reduced_first() -> None:
+    config = cfg(
+        chargers=(
+            ChargerConfig("g", "Garage", priority=1),
+            ChargerConfig("d", "Drive", priority=2),
+        ),
+        cars=(),
+    )
+    # 9.7 kW allowed, 4 kW house, both at 16 A: 5.7 kW left, 14 A: Garage 8, Drive 6.
+    meter = 4000 + 2 * 16 * 398
+    _, sent, _ = run(config, {"g": charging(16), "d": charging(16)}, meter_w=meter)
+    limits = {c.charger_id: c.current_a for c in sent if isinstance(c, SetChargerLimit)}
+    assert limits == {"g": 8, "d": 6}
+    assert [c.charger_id for c in sent] == ["d", "g"]  # The lowest rank is reduced first.
+
+
+def test_C15_equal_priority_split_evenly() -> None:
+    config = cfg(
+        chargers=(ChargerConfig("a", "A", priority=1), ChargerConfig("b", "B", priority=1)),
+        cars=(),
+    )
+    meter = 1500 + 2 * 16 * 398  # 8.2 kW for both: 20 A.
+    _, sent, _ = run(config, {"a": charging(16), "b": charging(16)}, meter_w=meter)
+    assert {c.charger_id: c.current_a for c in sent if isinstance(c, SetChargerLimit)} == {
+        "a": 10,
+        "b": 10,
+    }
+
+
+def test_C21_circuit_rating_shared_by_its_chargers() -> None:
+    config = cfg(
+        budget=25,
+        chargers=(
+            ChargerConfig("h", "Høyre", circuit_id="c", priority=1),
+            ChargerConfig("v", "Venstre", circuit_id="c", priority=2),
+        ),
+        circuits=(CircuitConfig("c", 20),),
+        cars=(),
+    )
+    meter = 1000 + 2 * 16 * 398
+    _, sent, result = run(config, {"h": charging(16), "v": charging(16)}, meter_w=meter)
+    limits = {c.charger_id: c.current_a for c in sent if isinstance(c, SetChargerLimit)}
+    assert limits == {"h": 14, "v": 6}
+    assert result.status.chargers["h"].state == "limited"
+
+
+def test_C16_car_that_stopped_drawing_gets_no_share() -> None:
+    config = cfg(
+        chargers=(
+            ChargerConfig("g", "Garage", priority=1),
+            ChargerConfig("d", "Drive", priority=2),
+        ),
+        cars=(),
+    )
+    idle = charging(16, power_w=0, status=ChargerStatus.CONNECTED)
+    # 9.7 kW allowed, 2 kW house plus Drive at 6 A: Garage's car draws nothing.
+    state, _, _ = run(config, {"g": idle, "d": charging(6)}, meter_w=2000 + 6 * 398, minutes=1.9)
+    _, sent, result = run(
+        config,
+        {"g": idle, "d": charging(6)},
+        meter_w=2000 + 6 * 398,
+        start=T0 + timedelta(minutes=2),
+        minutes=1.5,
+        state=state,
+    )
+    assert result.status.chargers["g"].state == "waiting"
+    assert not any(getattr(c, "charger_id", None) == "g" for c in sent)
+    raised = [c for c in sent if isinstance(c, SetChargerLimit) and c.charger_id == "d"]
+    assert raised
+    assert raised[-1].current_a == 16
+
+
+def test_C16_car_drawing_less_counted_at_its_real_draw() -> None:
+    config = cfg(
+        chargers=(
+            ChargerConfig("g", "Garage", priority=1),
+            ChargerConfig("d", "Drive", priority=2),
+        ),
+        cars=(),
+    )
+    # Garage is offered 16 A, its car takes 10 A. 8.2 kW for chargers is 20 A.
+    garage = charging(16, power_w=10 * 398)
+    drive = charging(6)
+    meter = 1500 + 10 * 398 + 6 * 398
+    state, sent, _ = run(config, {"g": garage, "d": drive}, meter_w=meter, minutes=1.5)
+    assert not any(getattr(c, "charger_id", None) == "d" for c in sent)
+    _, sent, _ = run(
+        config,
+        {"g": garage, "d": drive},
+        meter_w=meter,
+        start=T0 + timedelta(minutes=1, seconds=40),
+        minutes=1.5,
+        state=state,
+    )
+    raised = [c for c in sent if isinstance(c, SetChargerLimit) and c.charger_id == "d"]
+    assert raised
+    assert raised[-1].current_a == 10
+    assert not any(getattr(c, "charger_id", None) == "g" for c in sent)
+
+
+# ---------------------------------------------------------------- cars
+
+
+def test_S1_charger_without_car_has_no_plan() -> None:
+    _, _, result = run(cfg(chargers=(ChargerConfig("g", "Garage"),), cars=()), {"g": charging()})
+    assert result.status.cars == {}
+
+
+def test_S3_plug_in_uses_the_assumed_charge() -> None:
+    _, _, result = run(cfg(), {"g": charging()})
+    car = result.status.cars["car"]
+    assert car.soc_pct == pytest.approx(40, abs=0.01)
+    assert not car.soc_is_real
+    assert car.energy_needed_kwh == pytest.approx(40 / 100 * 60 / 0.9, abs=0.01)
+
+
+def test_S4_value_written_to_the_assumed_entity_is_used() -> None:
+    cars = {"car": CarReading(assumed_set_pct=70, assumed_set_at=T0)}
+    _, _, result = run(cfg(), {"g": charging()}, cars=cars)
+    assert result.status.cars["car"].soc_pct == pytest.approx(70, abs=0.01)
+
+
+def test_S5_assumed_charge_moves_up_with_session_energy() -> None:
+    state, _, _ = run(cfg(), {"g": replace(charging(), session_energy_kwh=2.0)})
+    reading = {"g": replace(charging(), session_energy_kwh=8.0)}
+    _, _, result = run(cfg(), reading, start=T0 + TEN_S, state=state)
+    # 6 kWh at 90 % into 60 kWh: 9 points.
+    assert result.status.cars["car"].soc_pct == pytest.approx(49)
+
+
+def test_S5_without_session_energy_the_charger_power_is_used() -> None:
+    _, _, result = run(cfg(), {"g": charging(16, power_w=6000)}, minutes=60)
+    # 6 kW for an hour: 6 kWh at 90 % into 60 kWh is 9 points.
+    assert result.status.cars["car"].soc_pct == pytest.approx(49, abs=0.1)
+
+
+def test_S6_fresh_real_charge_replaces_the_assumed_one() -> None:
+    cars = {"car": CarReading(soc_pct=65, soc_updated_at=T0)}
+    _, _, result = run(cfg(), {"g": charging()}, cars=cars)
+    assert result.status.cars["car"].soc_pct == 65
+    assert result.status.cars["car"].soc_is_real
+
+
+def test_S7_assumed_charge_at_target_does_not_end_the_session() -> None:
+    cars = {"car": CarReading(assumed_set_pct=95, assumed_set_at=T0)}
+    _, sent, result = run(cfg(), {"g": charging(16)}, cars=cars, minutes=5)
+    assert result.status.cars["car"].energy_needed_kwh == 0
+    assert not any(isinstance(c, PauseCharger) for c in sent)
+    assert result.status.chargers["g"].allocated_a == 16
+
+
+def test_S9_S10_at_risk_car_moves_ahead_of_priority() -> None:
+    small = CarConfig("small", "Small", capacity_kwh=40, ready_by=time(7))
+    big = CarConfig("big", "Big", capacity_kwh=100, ready_by=time(7))
+    chargers = (
+        ChargerConfig("g", "Garage", priority=1, car_id="small"),
+        ChargerConfig("d", "Drive", priority=2, car_id="big"),
+    )
+    night = T0.replace(hour=22)
+    cars = {
+        "small": CarReading(soc_pct=70, soc_updated_at=night),  # 4.4 kWh, on track
+        "big": CarReading(soc_pct=30, soc_updated_at=night),  # 56 kWh, at risk
+    }
+    meter = 1500 + 2 * 16 * 398  # 8.2 kW: 20 A for both.
+    for at_risk_first, expected in ((True, {"g": 6, "d": 14}), (False, {"g": 14, "d": 6})):
+        config = cfg(chargers=chargers, cars=(small, big), at_risk_first=at_risk_first)
+        _, sent, result = run(
+            config, {"g": charging(16), "d": charging(16)}, meter_w=meter, start=night, cars=cars
+        )
+        assert result.status.cars["big"].deadline is DeadlineStatus.AT_RISK
+        limits = {c.charger_id: c.current_a for c in sent if isinstance(c, SetChargerLimit)}
+        assert limits == expected
+
+
+def test_S11_will_miss_is_notified_once() -> None:
+    late = T0.replace(hour=5)
+    cars = {"car": CarReading(soc_pct=10, soc_updated_at=late)}
+    _, sent, result = run(cfg(), {"g": charging()}, start=late, minutes=5, cars=cars)
+    notices = [c for c in sent if isinstance(c, Notify)]
+    assert len(notices) == 1
+    assert "Tesla will miss 80 % by 07:00" in notices[0].reason
+    assert result.status.cars["car"].deadline is DeadlineStatus.WILL_MISS
+    assert result.status.cars["car"].finish_at is not None
+
+
+def test_S11_unplugging_starts_a_new_session() -> None:
+    late = T0.replace(hour=5)
+    cars = {"car": CarReading(soc_pct=10, soc_updated_at=late)}
+    state, _, _ = run(cfg(), {"g": charging()}, start=late, cars=cars)
+    unplugged = ChargerReading(ChargerStatus.DISCONNECTED)
+    state, _, result = run(cfg(), {"g": unplugged}, start=late + TEN_S, state=state, cars=cars)
+    assert result.status.cars["car"].deadline is DeadlineStatus.NO_PLAN
+    _, sent, _ = run(cfg(), {"g": charging()}, start=late + 2 * TEN_S, state=state, cars=cars)
+    assert any(isinstance(c, Notify) for c in sent)
+
+
+def test_S12_car_waits_for_its_not_before_time() -> None:
+    car = replace(CAR, not_before=time(22))
+    _, sent, result = run(cfg(cars=(car,)), {"g": charging()})
+    assert [c.reason for c in sent if isinstance(c, PauseCharger)] == [
+        "Garage paused: waiting until 22:00"
+    ]
+    assert result.status.chargers["g"].state == "waiting"
+
+
+def test_S12_car_resumes_at_its_not_before_time() -> None:
+    car = replace(CAR, not_before=time(22))
+    config = cfg(cars=(car,))
+    state, _, _ = run(config, {"g": charging()}, start=T0.replace(hour=21, minute=50))
+    paused = ChargerReading(ChargerStatus.PAUSED, reported_limit_a=16)
+    _, sent, _ = run(config, {"g": paused}, start=T0.replace(hour=22), minutes=2, state=state)
+    assert any("resumed" in getattr(c, "reason", "") for c in sent)
+
+
+def test_cars_without_an_online_charger_show_no_plan() -> None:
+    _, _, result = run(cfg(), {})
+    assert result.status.cars["car"].deadline is DeadlineStatus.NO_PLAN

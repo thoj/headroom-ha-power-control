@@ -20,9 +20,9 @@ The work follows [the implementation plan](docs/Implementation.md):
 | Step | What | State |
 | --- | --- | --- |
 | −1 | Repository, empty integration, checks | Done |
-| 0 | Probes on a real charger and Home Assistant | Home Assistant probe written, not yet run; charger script not written |
+| 0 | Probes on a real charger and Home Assistant | Home Assistant probe run on the real home; two-car session and charger script still to do |
 | 1 | Control core and simulator: one charger under a fixed budget | Done |
-| 2 | Full control logic in simulation | Not started |
+| 2 | Full control logic in simulation | Part 1 of 5 done: several chargers, shared circuits, cars and deadlines |
 | 3 | Home Assistant layer | Not started |
 | 4 | Home Assistant in Docker | Not started |
 | 5 | Real home and release | Not started |

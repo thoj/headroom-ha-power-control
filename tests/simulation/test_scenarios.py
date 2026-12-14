@@ -80,3 +80,46 @@ def test_N6_runs_with_four_chargers() -> None:
 def test_M3_M6_late_hour_reset_causes_no_pause() -> None:
     result = _run("late_hour_reset")
     assert not any(isinstance(s.command, PauseCharger) for s in result.recorder.sent)
+
+
+def test_C13_C14_two_chargers_follow_priority() -> None:
+    result = _run("two_chargers")
+    pauses = [s.command.charger_id for s in result.recorder.sent if s.reduction]
+    assert pauses
+    assert pauses[0] == "drive"  # The lower priority gives way first.
+
+
+def test_C15_equal_priority_split() -> None:
+    result = _run("equal_priority")
+    energy = result.figures.energy_to_car_kwh
+    assert abs(energy["left"] - energy["right"]) < 1.5
+
+
+def test_C16_car_drawing_less_leaves_the_rest_to_the_next_charger() -> None:
+    _run("car_draws_less")
+
+
+def test_C21_circuit_rating_shared_by_two_chargers() -> None:
+    _run("shared_circuit")
+
+
+def test_S9_S10_car_at_risk_moves_ahead() -> None:
+    from dataclasses import replace
+
+    result = _run("car_at_risk")
+    assert result.figures.deadlines_met == {"garage": True, "drive": True}
+    without = run_scenario(replace(result.scenario, at_risk_first=False))
+    assert without.figures.deadlines_met["drive"] is False  # S10 is what makes it.
+
+
+def test_S3_S5_S7_offline_car_charges_until_it_stops_itself() -> None:
+    _run("car_offline")
+
+
+def test_S12_car_waits_for_not_before() -> None:
+    _run("not_before")
+
+
+def test_S9_S11_will_miss_notifies_once() -> None:
+    result = _run("will_miss")
+    assert len(result.recorder.notifications) == 1

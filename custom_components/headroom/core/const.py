@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import time, timedelta
 
 # B1, N9: the budget window. One constant, overridable per install (advanced setting).
 DEFAULT_WINDOW = timedelta(hours=1)
@@ -45,3 +45,23 @@ WATTS_PER_AMP_3_PHASE_400V = 693.0  # sqrt(3) * 400 V, TN network
 
 # Stored hourly totals kept in the state object (about two months of hours).
 MAX_HOURLY_TOTALS = 24 * 62
+
+# C16: a car drawing less than offered is counted at its real draw after this long.
+UNDER_DRAW_AFTER = timedelta(minutes=2)
+# C16: a car counts as drawing less than offered when it draws this much below its limit.
+UNDER_DRAW_TOLERANCE_A = 1.0
+# C16: below this, a charger with a car connected counts as not drawing at all.
+NOT_DRAWING_W = 100.0
+
+# S2: a state of charge entity counts as fresh for this long after its last update.
+SOC_FRESH = timedelta(hours=6)
+# S3: assumed state of charge at plug-in, target charge, ready-by time, efficiency.
+DEFAULT_ASSUMED_SOC_PCT = 40.0
+DEFAULT_TARGET_SOC_PCT = 80.0
+DEFAULT_READY_BY = time(7, 0)
+DEFAULT_EFFICIENCY = 0.9
+# S9: how often deadline status is worked out.
+DEADLINE_CHECK = timedelta(minutes=1)
+# S9: an at-risk car is back on track once the minimum current would deliver this much
+# more than it needs. Keeps the status from flapping around the line.
+ON_TRACK_MARGIN = 1.1

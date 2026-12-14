@@ -1,0 +1,14 @@
+# The car is plugged in at 17:00 but may not charge before 22:00. It waits, starts at
+# 22:00 and is still ready by 07:00. Covers S12.
+name: car waits for its not-before time
+start: "2026-01-15T17:00:00"
+end: "07:30"
+hour_budget_kwh: 8
+house_base_w: 1500
+chargers:
+  - name: garage
+    car: {capacity_kwh: 60, charge: 30, target: 80, ready_by: "07:00", not_before: "22:00"}
+expect:
+  hours_over_budget: 0
+  no_charging_before: {garage: "22:00"}
+  car_ready: true

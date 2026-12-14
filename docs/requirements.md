@@ -90,7 +90,7 @@ Each Easee charger has its own settings, and the chargers share the available he
 - **C10 (must)** A charger changes phase at most once every 10 minutes.
 - **C11 (must)** Power per ampere follows the phase mode in use and the voltage setting: 230 W for 1 phase, 398 W for 3 phase at 230 V, and 693 W for 3 phase at 400 V.
 - **C12 (must)** A charger is never set below its minimum current, which is 6 A unless the user raises it. When less is available, the charger is paused.
-- **C13 (must)** Headroom goes to the highest-priority charger that has a car needing energy, up to its maximum. What is left goes to the next one.
+- **C13 (must)** Headroom goes to the highest-priority charger that has a car needing energy, up to its maximum. What is left goes to the next one. Every charger that runs keeps its minimum first, so a lower-priority charger is paused only when even the higher-priority ones are down to their minimum, as the control order below sets out.
 - **C14 (must)** When load must come down, the lowest-priority charger is reduced first.
 - **C15 (must)** Chargers with equal priority split the headroom evenly.
 - **C16 (must)** A charger with no car connected, or a car that has stopped drawing, gets no share. A car drawing less than offered is counted at its real draw after 2 minutes.
@@ -98,6 +98,7 @@ Each Easee charger has its own settings, and the chargers share the available he
 - **C18 (must)** Each charger has two overrides. Charge now ignores the plan but still respects the hour budget. Excluded makes the addon leave the charger alone and count its draw as ordinary house load.
 - **C19 (should)** The addon warns when Easee's smart charging or a charge plan is active on a managed charger. It offers to turn smart charging off with `easee.smart_charging`.
 - **C20 (should)** At setup the addon offers to set a safe fallback current with `easee.set_circuit_offline_limit`. The charger uses it when it loses contact.
+- **C21 (must)** Chargers on one Easee circuit together get no more than the circuit's rated current, since Easee clamps them to it and the rest of the headroom would go unused.
 
 ## Charger updates and loss of contact
 
@@ -161,7 +162,7 @@ A car linked to a charger gives the addon a battery level and a deadline. From t
 - **S6 (must)** A fresh real value always replaces the assumed one.
 - **S7 (must)** An assumed value never ends a session. The car decides when it is full, so a wrong guess cannot leave it undercharged.
 - **S8 (must)** Energy needed is the gap between target and current charge, times capacity, divided by efficiency.
-- **S9 (must)** Every minute the addon compares the energy still needed with what the charger can deliver before the ready-by time. The result is on track, at risk or will miss.
+- **S9 (must)** Every minute the addon compares the energy still needed with what the charger can deliver before the ready-by time. The result is on track, at risk or will miss. Will miss means even the maximum current is not enough; at risk means the minimum current is not enough, so the car needs more than the smallest share. An at-risk car returns to on track only once the minimum would deliver 10 % more than it needs.
 - **S10 (must)** A car that is at risk moves ahead of cars that are on track, whatever their configured priority. This rule can be turned off.
 - **S11 (must)** The addon shows the estimated finish time for each car and notifies the user once when a car will miss its deadline.
 - **S12 (should)** A car can have a not-before time, so charging waits until evening or night.
@@ -201,12 +202,13 @@ Any climate entity in heating mode can be registered as a thermostat. The addon 
 | Power entity | Sensor in W, or none | None |
 | Shed order | 1 is turned down first | Order added |
 | Turn down by | 1–10 °C | 3 °C |
+| Setback temperature | °C, or none | None |
 | Lowest room temperature | °C | 16 °C |
 | Maximum time turned down | Minutes | 60 |
 | Minimum time at normal target | Minutes | 15 |
 
 - **T1 (must)** The addon handles any number of thermostats, including none.
-- **T2 (must)** Turning down means lowering the target temperature by the set number of degrees. The addon never switches the thermostat off or changes its mode.
+- **T2 (must)** Turning down means lowering the target temperature by the set number of degrees, or to the setback temperature when one is set. The addon never switches the thermostat off or changes its mode.
 - **T3 (must)** The addon stores the target it found and restores exactly that value.
 - **T4 (must)** A thermostat is turned down only while it is heating. The addon reads this from the power entity, or from the heating state the climate entity reports.
 - **T5 (must)** Thermostats and sheddable loads share one shed order, so the user ranks both kinds in a single list.
@@ -335,11 +337,15 @@ Version 1 leaves these out to stay simple:
   - Phase voltages of about 237 V do not show whether the grid is 230 V IT or 400 V TN, which the line voltage setting (C11) needs.
 - [ ] Which tariff steps and peak rule does the local grid company use?
 - [ ] Is the default reduction order right: slow down chargers, shed loads and thermostats, then pause chargers?
-- [ ] With no price logic, should a car start charging at plug-in, or wait for a not-before time by default?
-- [ ] In safe mode, should chargers drop to minimum current or pause?
+- [x] With no price logic, should a car start charging at plug-in, or wait for a not-before time by default?
+  - **Decided (2026-12-14):** start at plug-in. Not-before (S12) is a per-car setting, off by default.
+- [x] In safe mode, should chargers drop to minimum current or pause?
+  - **Decided (2026-12-14):** minimum current, as K6 says.
 - [ ] Should the hour budget have a default value, or must the user always enter one?
-- [ ] Is turning a thermostat down by a number of degrees enough, or is a fixed setback temperature also needed?
-- [ ] Should heat pumps be registered as thermostats, given how slowly they react to a lower target?
+- [x] Is turning a thermostat down by a number of degrees enough, or is a fixed setback temperature also needed?
+  - **Decided (2026-12-14):** both. Each thermostat turns down by a number of degrees, or to a fixed setback temperature when one is set (T2).
+- [x] Should heat pumps be registered as thermostats, given how slowly they react to a lower target?
+  - **Decided (2026-12-14):** they may be registered, and the setup flow warns that a heat pump reacts too slowly to help much within the hour.
 
 ## Sources
 

@@ -196,12 +196,26 @@ def test_C5_resumed_by_someone_else_is_treated_as_running() -> None:
 
 def test_C13_higher_priority_gets_headroom_first() -> None:
     cfg = config(10.0, [garage(priority=1), replace(garage(), id="d", name="Drive", priority=2)])
-    # 9.7 kW allowed, 1 kW house: Garage takes 16 A (6.4 kW), Drive gets the rest: 5 A.
+    # 9.7 kW allowed, 1 kW house: 8.7 kW for both. Drive keeps its 6 A minimum (2.4 kW),
+    # since the control order reduces every charger to its minimum before pausing any;
+    # Garage gets the rest: 15 A (6.0 kW).
     chargers = {"g": charging(None, power_w=0), "d": charging(None, power_w=0)}
     result = step(cfg, ControlState(), readings(T0, 1000, chargers))
     sent = {c.charger_id: c for c in result.commands}
     assert isinstance(sent["g"], SetChargerLimit)
-    assert sent["g"].current_a == 16
+    assert sent["g"].current_a == 15
+    assert isinstance(sent["d"], SetChargerLimit)
+    assert sent["d"].current_a == 6
+
+
+def test_C13_lower_priority_pauses_when_both_minimums_do_not_fit() -> None:
+    cfg = config(10.0, [garage(priority=1), replace(garage(), id="d", name="Drive", priority=2)])
+    # 9.7 kW allowed, 6 kW house: 3.7 kW fits one 6 A minimum (2.4 kW), not two.
+    chargers = {"g": charging(None, power_w=0), "d": charging(None, power_w=0)}
+    result = step(cfg, ControlState(), readings(T0, 6000, chargers))
+    sent = {c.charger_id: c for c in result.commands}
+    assert isinstance(sent["g"], SetChargerLimit)
+    assert sent["g"].current_a == 9
     assert isinstance(sent["d"], PauseCharger)
 
 

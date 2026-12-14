@@ -6,7 +6,8 @@ new one. ``to_dict`` and ``from_dict`` give a JSON-safe form for storage.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+import copy
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
@@ -30,9 +31,13 @@ class ChargerState:
     paused_at: datetime | None = None
     raise_since: datetime | None = None
     raise_floor_a: int | None = None
+    under_draw_since: datetime | None = None
+    not_drawing_since: datetime | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            "under_draw_since": _iso(self.under_draw_since),
+            "not_drawing_since": _iso(self.not_drawing_since),
             "last_sent_a": self.last_sent_a,
             "last_sent_at": _iso(self.last_sent_at),
             "resends": self.resends,
@@ -52,6 +57,51 @@ class ChargerState:
             paused_at=_dt(data.get("paused_at")),
             raise_since=_dt(data.get("raise_since")),
             raise_floor_a=data.get("raise_floor_a"),
+            under_draw_since=_dt(data.get("under_draw_since")),
+            not_drawing_since=_dt(data.get("not_drawing_since")),
+        )
+
+
+@dataclass
+class CarState:
+    """What the controller remembers about one car, for one charging session.
+
+    ``assumed_base_pct`` is the assumed charge when it was last set (plug-in, the user, or
+    a fresh real value), and ``delivered_kwh`` the grid energy delivered since (S5).
+    """
+
+    connected: bool = False
+    assumed_base_pct: float | None = None
+    delivered_kwh: float = 0.0
+    session_base_kwh: float | None = None
+    assumed_set_at: datetime | None = None
+    deadline: str = "no plan"
+    deadline_checked_at: datetime | None = None
+    miss_notified: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "connected": self.connected,
+            "assumed_base_pct": self.assumed_base_pct,
+            "delivered_kwh": self.delivered_kwh,
+            "session_base_kwh": self.session_base_kwh,
+            "assumed_set_at": _iso(self.assumed_set_at),
+            "deadline": self.deadline,
+            "deadline_checked_at": _iso(self.deadline_checked_at),
+            "miss_notified": self.miss_notified,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> CarState:
+        return cls(
+            connected=bool(data.get("connected", False)),
+            assumed_base_pct=data.get("assumed_base_pct"),
+            delivered_kwh=float(data.get("delivered_kwh", 0.0)),
+            session_base_kwh=data.get("session_base_kwh"),
+            assumed_set_at=_dt(data.get("assumed_set_at")),
+            deadline=str(data.get("deadline", "no plan")),
+            deadline_checked_at=_dt(data.get("deadline_checked_at")),
+            miss_notified=bool(data.get("miss_notified", False)),
         )
 
 
@@ -82,10 +132,18 @@ class ControlState:
     headroom_positive_since: datetime | None = None
     last_reason: str | None = None
     chargers: dict[str, ChargerState] = field(default_factory=dict)
+    cars: dict[str, CarState] = field(default_factory=dict)
 
     def copy(self) -> ControlState:
         """A copy safe to change without touching this one. Cheap: tuples are shared."""
-        return replace(self, chargers={k: replace(v) for k, v in self.chargers.items()})
+        clone = copy.copy(self)  # Faster than dataclasses.replace, which runs every step.
+        clone.chargers = {k: copy.copy(v) for k, v in self.chargers.items()}
+        clone.cars = {k: copy.copy(v) for k, v in self.cars.items()}
+        return clone
+
+    def car(self, car_id: str) -> CarState:
+        """The state for one car, created on first use."""
+        return self.cars.setdefault(car_id, CarState())
 
     def charger(self, charger_id: str) -> ChargerState:
         """The state for one charger, created on first use."""
@@ -108,6 +166,7 @@ class ControlState:
             "headroom_positive_since": _iso(self.headroom_positive_since),
             "last_reason": self.last_reason,
             "chargers": {k: v.to_dict() for k, v in self.chargers.items()},
+            "cars": {k: v.to_dict() for k, v in self.cars.items()},
         }
 
     @classmethod
@@ -130,4 +189,5 @@ class ControlState:
             headroom_positive_since=_dt(data.get("headroom_positive_since")),
             last_reason=data.get("last_reason"),
             chargers={k: ChargerState.from_dict(v) for k, v in data.get("chargers", {}).items()},
+            cars={k: CarState.from_dict(v) for k, v in data.get("cars", {}).items()},
         )

@@ -1,0 +1,21 @@
+# Two chargers with the same priority split the headroom evenly, through a peak and back.
+# Covers C15.
+name: equal priority split
+start: "2026-01-15T17:00:00"
+end: "20:00"
+hour_budget_kwh: 10
+house_base_w: 1500
+chargers:
+  - name: left
+    priority: 1
+    car: {capacity_kwh: 100, charge: 10, target: 100}
+  - name: right
+    priority: 1
+    car: {capacity_kwh: 100, charge: 10, target: 100}
+events:
+  - at: "18:00"
+    house_load_w: 2000
+    for_minutes: 30
+expect:
+  hours_over_budget: 0
+  equal_split: true

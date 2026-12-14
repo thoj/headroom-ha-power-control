@@ -1,0 +1,18 @@
+# Garage's car takes at most 10 A although it is offered more. After 2 minutes it is
+# counted at its real draw, so Drive gets the rest instead of sitting at its minimum.
+# Covers C16.
+name: car draws less than offered
+start: "2026-01-15T22:00:00"
+end: "01:00"
+hour_budget_kwh: 10
+house_base_w: 1500
+chargers:
+  - name: garage
+    priority: 1
+    car: {capacity_kwh: 100, charge: 10, target: 100, max_current_a: 10}
+  - name: drive
+    priority: 2
+    car: {capacity_kwh: 100, charge: 10, target: 100}
+expect:
+  hours_over_budget: 0
+  min_energy_to_car: {drive: 11}

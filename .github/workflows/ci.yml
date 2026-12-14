@@ -24,6 +24,8 @@ jobs:
         run: mypy
       - name: Unit and simulation tests (levels 1 and 2)
         run: pytest --cov --cov-report=term --seeds 100
+      - name: Simulation speed (one day under 1 s, without coverage tracing)
+        run: pytest tests/simulation/test_random_runs.py -k under_a_second
       - name: Requirement traceability
         run: python tools/traceability.py
 
