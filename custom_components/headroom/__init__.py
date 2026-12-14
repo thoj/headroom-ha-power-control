@@ -2,7 +2,7 @@
 
 This module must not import Home Assistant at runtime, so that the control logic in
 ``custom_components.headroom.core`` can be imported and tested without Home Assistant
-installed (requirement N5). Home Assistant types are imported for type checking only.
+installed (requirement N5). Home Assistant code is imported inside the functions below.
 """
 
 from __future__ import annotations
@@ -15,10 +15,36 @@ if TYPE_CHECKING:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Set up Headroom from a config entry. The control loop arrives in step 3."""
+    """Start the control loop for the entry."""
+    from homeassistant.exceptions import ConfigEntryError  # noqa: PLC0415
+
+    from .runtime import HeadroomRuntime  # noqa: PLC0415
+
+    try:
+        runtime = HeadroomRuntime(hass, entry)
+    except ValueError as error:  # The settings do not fit together (the core's message).
+        raise ConfigEntryError(str(error)) from error
+    entry.runtime_data = runtime
+    await runtime.async_start()
+    # Options and items (subentries) changed: load again with the new settings.
+    entry.async_on_unload(entry.add_update_listener(_async_reload))
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Unload a config entry."""
+    """Stop the control loop and store its state."""
+    await entry.runtime_data.async_stop()
     return True
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Delete the stored state with the entry."""
+    from homeassistant.helpers.storage import Store  # noqa: PLC0415
+
+    from .runtime import STORE_VERSION, store_key  # noqa: PLC0415
+
+    await Store[dict[str, object]](hass, STORE_VERSION, store_key(entry.entry_id)).async_remove()
+
+
+async def _async_reload(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    await hass.config_entries.async_reload(entry.entry_id)

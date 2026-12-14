@@ -19,7 +19,9 @@ ROLES: Final = (
     ("dynamic_limit", "sensor", ("dynamic_charger_limit",)),
     ("reason_no_current", "sensor", ("reason_for_no_current", "reason_no_current")),
     ("status", "sensor", ("status",)),
+    ("session_energy", "sensor", ("session_energy",)),
     ("power", "sensor", ("power",)),
+    ("current", "sensor", ("current",)),
     ("online", "binary_sensor", ("online",)),
     ("smart_charging", "switch", ("smart_charging",)),
 )

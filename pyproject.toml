@@ -26,6 +26,18 @@ explicit_package_bases = true
 mypy_path = "."
 files = ["custom_components/headroom/core", "custom_components/headroom/easee.py", "simulator", "tools/traceability.py"]
 
+# The Home Assistant layer: checked in .venv-ha, where Home Assistant's types exist (the
+# homeassistant job in CI names these files). The core environment does not follow into them.
+[[tool.mypy.overrides]]
+module = [
+    "custom_components.headroom.actions",
+    "custom_components.headroom.config_flow",
+    "custom_components.headroom.devices",
+    "custom_components.headroom.readers",
+    "custom_components.headroom.runtime",
+]
+follow_imports = "skip"
+
 [tool.pytest.ini_options]
 testpaths = ["tests/unit", "tests/simulation", "tests/head_probe"]
 pythonpath = ["."]

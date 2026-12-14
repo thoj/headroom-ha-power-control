@@ -17,7 +17,7 @@ from homeassistant.config_entries import (
     ConfigFlow,
     ConfigFlowResult,
     ConfigSubentryFlow,
-    OptionsFlowWithReload,
+    OptionsFlow,
     SubentryFlowResult,
 )
 from homeassistant.core import HomeAssistant, callback
@@ -261,11 +261,11 @@ class HeadroomConfigFlow(ConfigFlow, domain=DOMAIN):
         }
 
 
-class HeadroomOptionsFlow(OptionsFlowWithReload):
+class HeadroomOptionsFlow(OptionsFlow):
     """Every global setting, plus dry run (N8) and, in advanced mode, the window (N9)."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Edit the global settings. Saving reloads the entry."""
+        """Edit the global settings. Saving reloads the entry (its update listener)."""
         errors: dict[str, str] = {}
         message = ""
         advanced = self.show_advanced_options
