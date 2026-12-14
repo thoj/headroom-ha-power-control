@@ -13,6 +13,8 @@ if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
     from homeassistant.core import HomeAssistant
 
+PLATFORMS = ["binary_sensor", "number", "select", "sensor", "switch", "time"]
+
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Start the control loop for the entry."""
@@ -26,15 +28,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         raise ConfigEntryError(str(error)) from error
     entry.runtime_data = runtime
     await runtime.async_start()
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     # Options and items (subentries) changed: load again with the new settings.
     entry.async_on_unload(entry.add_update_listener(_async_reload))
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Stop the control loop and store its state."""
+    """Remove the entities, stop the control loop and store its state."""
+    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     await entry.runtime_data.async_stop()
-    return True
+    return bool(unloaded)
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:

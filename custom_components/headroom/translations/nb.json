@@ -328,5 +328,148 @@
         "limits_only": "Bare grenser (en annen tjeneste starter og stopper ladingen)"
       }
     }
+  },
+  "entity": {
+    "sensor": {
+      "status": {
+        "name": "Status",
+        "state": {
+          "off": "Av",
+          "dry_run": "Prøvekjøring",
+          "safe_mode": "Sikker modus",
+          "over_budget": "Over budsjett",
+          "shedding": "Kobler ut",
+          "limiting": "Begrenser",
+          "normal": "Normal"
+        }
+      },
+      "energy_this_hour": {
+        "name": "Energi denne timen"
+      },
+      "projected_hour_use": {
+        "name": "Forventet timeforbruk"
+      },
+      "effective_hour_budget": {
+        "name": "Gjeldende timebudsjett"
+      },
+      "headroom": {
+        "name": "Ledig effekt"
+      },
+      "hour_ends": {
+        "name": "Timen slutter"
+      },
+      "tariff_step": {
+        "name": "Nettleietrinn"
+      },
+      "month_average": {
+        "name": "Månedens snitt av tre topper"
+      },
+      "month_peak_1": {
+        "name": "Månedstopp 1"
+      },
+      "month_peak_2": {
+        "name": "Månedstopp 2"
+      },
+      "month_peak_3": {
+        "name": "Månedstopp 3"
+      },
+      "last_action": {
+        "name": "Siste handling"
+      },
+      "charger_state": {
+        "name": "Tilstand",
+        "state": {
+          "charging": "Lader",
+          "limited": "Begrenset",
+          "paused": "Pause",
+          "waiting": "Venter",
+          "done": "Ferdig",
+          "idle": "Ledig",
+          "excluded": "Unntatt",
+          "off": "Av"
+        }
+      },
+      "allocated_current": {
+        "name": "Tildelt strøm"
+      },
+      "phases": {
+        "name": "Faser i bruk"
+      },
+      "state_of_charge": {
+        "name": "Ladenivå"
+      },
+      "soc_source": {
+        "name": "Kilde for ladenivå",
+        "state": {
+          "real": "Fra bilen",
+          "assumed": "Antatt"
+        }
+      },
+      "energy_needed": {
+        "name": "Energi som trengs"
+      },
+      "finish_time": {
+        "name": "Forventet ferdig"
+      },
+      "deadline": {
+        "name": "Frist",
+        "state": {
+          "no_plan": "Ingen plan",
+          "on_track": "I rute",
+          "at_risk": "I fare",
+          "will_miss": "Blir ikke ferdig"
+        }
+      },
+      "restore_target": {
+        "name": "Temperatur som settes tilbake"
+      }
+    },
+    "binary_sensor": {
+      "shed": {
+        "name": "Koblet ut"
+      },
+      "turned_down": {
+        "name": "Senket"
+      }
+    },
+    "switch": {
+      "master": {
+        "name": "Headroom-styring"
+      },
+      "charge_now": {
+        "name": "Lad nå"
+      },
+      "excluded": {
+        "name": "Unntatt"
+      }
+    },
+    "number": {
+      "hour_budget": {
+        "name": "Timebudsjett"
+      },
+      "priority": {
+        "name": "Prioritet"
+      },
+      "target_charge": {
+        "name": "Ønsket ladenivå"
+      },
+      "assumed_state_of_charge": {
+        "name": "Antatt ladenivå"
+      }
+    },
+    "select": {
+      "budget_mode": {
+        "name": "Budsjettmodus",
+        "state": {
+          "static": "Fast",
+          "dynamic": "Dynamisk"
+        }
+      }
+    },
+    "time": {
+      "ready_by": {
+        "name": "Ferdig klokken"
+      }
+    }
   }
 }

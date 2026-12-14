@@ -19,6 +19,7 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
@@ -78,6 +79,9 @@ class HeadroomRuntime:
             if i.type == SUBENTRY_CHARGER
         }
         self.circuits: dict[str, tuple[str, float]] = {}  # charger id -> circuit id, rating
+        # E4: values set through the setting entities, by item id ("" for the home): key ->
+        # [value, the setup's value when it was set]. A later change in the setup wins.
+        self.overrides: dict[str, dict[str, list[Any]]] = {}
         self.base_config = control_config(self.settings, self.items)  # ValueError: bad setup
         self.config = self.base_config
         self.state = ControlState()
@@ -97,7 +101,7 @@ class HeadroomRuntime:
         self._listeners: list[Callable[[], None]] = []
         self._unsubs: list[Callable[[], None]] = []
         self._last_step = 0.0
-        self._config_error: str | None = None
+        self.config_error: str | None = None
 
     # ------------------------------------------------------------ lifecycle
 
@@ -135,13 +139,79 @@ class HeadroomRuntime:
             for car, (pct, at) in data.get("assumed", {}).items()
         }
         self.setup_sent = list(data.get("setup_sent", []))
+        self.overrides = dict(data.get("overrides", {}))
+        try:
+            self.base_config = self._build(self.overrides)
+        except ValueError as error:
+            _LOGGER.warning("Headroom drops the stored setting changes: %s", error)
+            self.overrides = {}
+        self.config = self.base_config
 
     def _data(self) -> dict[str, Any]:
         return {
             "state": self.state.to_dict(),
             "assumed": {car: [pct, at.isoformat()] for car, (pct, at) in self.assumed.items()},
             "setup_sent": self.setup_sent,
+            "overrides": self.overrides,
         }
+
+    # ------------------------------------------------------------ settings (E4)
+
+    def _source(self, item_id: str) -> dict[str, Any]:
+        if not item_id:
+            return self.settings
+        return next(dict(i.data) for i in self.items if i.id == item_id)
+
+    def _build(self, overrides: dict[str, dict[str, list[Any]]]) -> ControlConfig:
+        def laid(item_id: str, data: dict[str, Any]) -> dict[str, Any]:
+            changed = overrides.get(item_id, {})
+            return data | {k: v for k, (v, base) in changed.items() if data.get(k) == base}
+
+        items = [replace(i, data=laid(i.id, dict(i.data))) for i in self.items]
+        return control_config(laid("", self.settings), items)
+
+    def value(self, key: str, item_id: str = "") -> Any:
+        """The setting in use: set through its entity, or else from the setup."""
+        source = self._source(item_id)
+        changed = self.overrides.get(item_id, {}).get(key)
+        if changed is not None and source.get(key) == changed[1]:
+            return changed[0]
+        return source.get(key)
+
+    async def async_set_value(self, key: str, value: Any, item_id: str = "") -> None:
+        """Change one setting from its entity. Refused with the core's words if it does not fit."""
+        async with self._lock:
+            overrides = {k: dict(v) for k, v in self.overrides.items()}
+            overrides.setdefault(item_id, {})[key] = [value, self._source(item_id).get(key)]
+            try:
+                self.base_config = self._build(overrides)
+            except ValueError as error:
+                raise HomeAssistantError(str(error)) from error
+            self.overrides = overrides
+            self.config = self._with_circuits()
+            self.store.async_delay_save(self._data, SAVE_DELAY_S)
+        await self.async_step()
+
+    @property
+    def status_word(self) -> str:
+        """D4: off, dry run, safe mode, over budget, shedding, limiting or normal."""
+        status = self.status
+        if status is None or not status.enabled:
+            return "off"
+        if self.dry_run:
+            return "dry_run"
+        if status.safe_mode:
+            return "safe_mode"
+        shed = any(
+            v.state == "shed" for v in (*status.loads.values(), *status.thermostats.values())
+        )
+        limited = any(v.state in ("limited", "paused") for v in status.chargers.values())
+        nothing_left = self.state.nothing_left_window == status.window_start
+        if nothing_left and status.headroom_kwh < 0:  # Everything is down, still over.
+            return "over_budget"
+        if shed:
+            return "shedding"
+        return "limiting" if limited else "normal"
 
     # ------------------------------------------------------------ circuits
 
@@ -176,11 +246,11 @@ class HeadroomRuntime:
                 circuits=tuple(CircuitConfig(cid, rating) for cid, rating in ratings.items()),
             )
         except ValueError as error:
-            if str(error) != self._config_error:
-                self._config_error = str(error)
+            if str(error) != self.config_error:
+                self.config_error = str(error)
                 _LOGGER.error("Headroom ignores the Easee circuits: %s", error)
             return base
-        self._config_error = None
+        self.config_error = None
         return config
 
     async def _send_setup(self) -> None:

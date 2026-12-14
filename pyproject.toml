@@ -31,10 +31,18 @@ files = ["custom_components/headroom/core", "custom_components/headroom/easee.py
 [[tool.mypy.overrides]]
 module = [
     "custom_components.headroom.actions",
+    "custom_components.headroom.binary_sensor",
     "custom_components.headroom.config_flow",
     "custom_components.headroom.devices",
+    "custom_components.headroom.diagnostics",
+    "custom_components.headroom.entity",
+    "custom_components.headroom.number",
     "custom_components.headroom.readers",
     "custom_components.headroom.runtime",
+    "custom_components.headroom.select",
+    "custom_components.headroom.sensor",
+    "custom_components.headroom.switch",
+    "custom_components.headroom.time",
 ]
 follow_imports = "skip"
 

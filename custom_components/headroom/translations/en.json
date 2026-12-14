@@ -328,5 +328,148 @@
         "limits_only": "Limits only (another service starts and stops charging)"
       }
     }
+  },
+  "entity": {
+    "sensor": {
+      "status": {
+        "name": "Status",
+        "state": {
+          "off": "Off",
+          "dry_run": "Dry run",
+          "safe_mode": "Safe mode",
+          "over_budget": "Over budget",
+          "shedding": "Shedding",
+          "limiting": "Limiting",
+          "normal": "Normal"
+        }
+      },
+      "energy_this_hour": {
+        "name": "Energy this hour"
+      },
+      "projected_hour_use": {
+        "name": "Projected hour use"
+      },
+      "effective_hour_budget": {
+        "name": "Effective hour budget"
+      },
+      "headroom": {
+        "name": "Headroom"
+      },
+      "hour_ends": {
+        "name": "Hour ends"
+      },
+      "tariff_step": {
+        "name": "Tariff step"
+      },
+      "month_average": {
+        "name": "Month average of three peaks"
+      },
+      "month_peak_1": {
+        "name": "Month peak 1"
+      },
+      "month_peak_2": {
+        "name": "Month peak 2"
+      },
+      "month_peak_3": {
+        "name": "Month peak 3"
+      },
+      "last_action": {
+        "name": "Last action"
+      },
+      "charger_state": {
+        "name": "State",
+        "state": {
+          "charging": "Charging",
+          "limited": "Limited",
+          "paused": "Paused",
+          "waiting": "Waiting",
+          "done": "Done",
+          "idle": "Idle",
+          "excluded": "Excluded",
+          "off": "Off"
+        }
+      },
+      "allocated_current": {
+        "name": "Allocated current"
+      },
+      "phases": {
+        "name": "Phases in use"
+      },
+      "state_of_charge": {
+        "name": "State of charge"
+      },
+      "soc_source": {
+        "name": "State of charge source",
+        "state": {
+          "real": "From the car",
+          "assumed": "Assumed"
+        }
+      },
+      "energy_needed": {
+        "name": "Energy needed"
+      },
+      "finish_time": {
+        "name": "Expected finish"
+      },
+      "deadline": {
+        "name": "Deadline",
+        "state": {
+          "no_plan": "No plan",
+          "on_track": "On track",
+          "at_risk": "At risk",
+          "will_miss": "Will miss"
+        }
+      },
+      "restore_target": {
+        "name": "Target to restore"
+      }
+    },
+    "binary_sensor": {
+      "shed": {
+        "name": "Shed"
+      },
+      "turned_down": {
+        "name": "Turned down"
+      }
+    },
+    "switch": {
+      "master": {
+        "name": "Headroom control"
+      },
+      "charge_now": {
+        "name": "Charge now"
+      },
+      "excluded": {
+        "name": "Excluded"
+      }
+    },
+    "number": {
+      "hour_budget": {
+        "name": "Hour budget"
+      },
+      "priority": {
+        "name": "Priority"
+      },
+      "target_charge": {
+        "name": "Target charge"
+      },
+      "assumed_state_of_charge": {
+        "name": "Assumed state of charge"
+      }
+    },
+    "select": {
+      "budget_mode": {
+        "name": "Budget mode",
+        "state": {
+          "static": "Static",
+          "dynamic": "Dynamic"
+        }
+      }
+    },
+    "time": {
+      "ready_by": {
+        "name": "Ready by"
+      }
+    }
   }
 }

@@ -259,13 +259,6 @@ async def test_L1_T2_S11_loads_thermostats_and_notifications_become_their_action
     async def record(call: ServiceCall) -> None:
         calls.append((call.domain, call.service, dict(call.data)))
 
-    for domain, service in (
-        ("switch", "turn_off"),
-        ("switch", "turn_on"),
-        ("climate", "set_temperature"),
-        ("notify", "mobile_app_phone"),
-    ):
-        hass.services.async_register(domain, service, record)
     hass.states.async_set("switch.heater", "on")
     hass.states.async_set("climate.living", "heat", {"temperature": 21, "hvac_action": "heating"})
     freezer.move_to(_at(17, 30))
@@ -287,6 +280,15 @@ async def test_L1_T2_S11_loads_thermostats_and_notifications_become_their_action
         notify_target="notify.mobile_app_phone",
     )
     await _load(hass, entry)
+    # After loading: Headroom's switch platform loads the switch integration, whose own
+    # turn_on and turn_off would replace these stand-ins.
+    for domain, service in (
+        ("switch", "turn_off"),
+        ("switch", "turn_on"),
+        ("climate", "set_temperature"),
+        ("notify", "mobile_app_phone"),
+    ):
+        hass.services.async_register(domain, service, record)
     ids = {s.title: sid for sid, s in entry.subentries.items()}
     sender = entry.runtime_data.sender
     await sender.send(
