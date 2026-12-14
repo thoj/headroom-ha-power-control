@@ -51,8 +51,14 @@ def limits(result_commands: tuple[object, ...]) -> list[SetChargerLimit]:
 # ---------------------------------------------------------------- limits only
 
 
+def stopped_for(minutes: float) -> ControlState:
+    since = T0 - timedelta(minutes=minutes)
+    return ControlState(chargers={"g": ChargerState(not_drawing_since=since)})
+
+
 def test_O4_a_waiting_car_holds_the_minimum_so_charging_begins_low() -> None:
-    result = step(config(10.0, [LIMITS_ONLY]), ControlState(), readings(T0, 1500, {"g": WAITING}))
+    cfg = config(10.0, [LIMITS_ONLY])
+    result = step(cfg, stopped_for(2), readings(T0, 1500, {"g": WAITING}))
     (command,) = result.commands
     assert command == SetChargerLimit("g", 6, command.reason)
     assert command.reason == (
@@ -62,9 +68,8 @@ def test_O4_a_waiting_car_holds_the_minimum_so_charging_begins_low() -> None:
 
 def test_O5_a_charger_that_is_not_charging_gets_no_share() -> None:
     cfg = config(10.0, [LIMITS_ONLY])
-    result = step(
-        cfg, ControlState(), readings(T0, 1500, {"g": charging(6, 0.0, ChargerStatus.CONNECTED)})
-    )
+    waiting = charging(6, 0.0, ChargerStatus.CONNECTED)
+    result = step(cfg, stopped_for(2), readings(T0, 1500, {"g": waiting}))
     assert result.commands == ()
     assert result.status.chargers["g"].state == "waiting"
     assert result.status.chargers["g"].allocated_a == 0
@@ -401,3 +406,20 @@ def test_O7_another_service_changing_the_addons_0_A_takes_over_again() -> None:
     result = step(cfg, state, readings(T0 + TEN_S, 1500, {"g": stopped}))
     assert not result.state.chargers["g"].paused_by_us
     assert result.commands == ()  # Not lifted to 6 A later either: that service decides.
+
+
+def test_O4_a_short_stop_by_the_car_does_not_bring_the_standing_limit() -> None:
+    # Høyre's car often stopped for about 6 s and started again by itself (probe 0.0.6).
+    # Lowering the limit to 6 A each time would cost a minute or more of charging.
+    cfg = config(10.0, [LIMITS_ONLY])
+    state = ControlState(
+        chargers={"g": ChargerState(last_sent_a=16, last_sent_at=T0 - timedelta(minutes=5))}
+    )
+    _state, sent, _result = run_constant(
+        cfg, T0, timedelta(seconds=110), 1500, {"g": WAITING}, state
+    )
+    assert sent == []
+    _state, sent, _result = run_constant(cfg, T0, timedelta(minutes=3), 1500, {"g": WAITING}, state)
+    first_at, first = sent[0]  # The readings stay fixed, so it is sent again later.
+    assert isinstance(first, SetChargerLimit) and first.current_a == 6
+    assert first_at >= T0 + timedelta(minutes=2)

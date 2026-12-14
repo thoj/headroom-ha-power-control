@@ -168,24 +168,37 @@ def limits_sent(result: StepResult) -> list[int]:
     return [c.current_a for c in result.commands if isinstance(c, SetChargerLimit)]
 
 
-def test_C5_resume_goes_first_and_its_limit_follows_at_the_next_step() -> None:
-    # Easee resumes by setting the dynamic limit to 32 A (probe, 0.0.4), so a limit sent
-    # with the resume could be overwritten. It follows as a reduction from 32 A.
+def test_C5_the_limit_goes_straight_after_the_resume() -> None:
+    # Easee resumes by setting the dynamic limit to 32 A. A limit sent before the resume is
+    # overwritten; one sent straight after it holds (probe 0.0.6).
     cfg = config(5.0)
     paused = ControlState(
         chargers={"g": ChargerState(paused_by_us=True, paused_at=T0 - timedelta(minutes=10))}
     )
     reading = charging(0, power_w=0, status=ChargerStatus.PAUSED)
     state, sent, _ = run_constant(cfg, T0, timedelta(minutes=2), 1000, {"g": reading}, paused)
-    assert [type(c) for _, c in sent] == [ResumeCharger]
-    assert sent[0][1].reason.endswith("its limit of 9 A follows")
-    after = step(
-        cfg,
-        state,
-        readings(T0 + timedelta(minutes=2), 1000 + 16 * 398, {"g": charging(32, 16 * 398)}),
+    commands = [c for _, c in sent]
+    assert [type(c) for c in commands] == [ResumeCharger, SetChargerLimit]
+    assert commands[1].current_a == 9  # (4.7 kW - 1 kW house) / 398 W
+    assert commands[1].urgent
+    assert commands[1].reason == "Garage set to 9 A after resuming, which Easee does at 32 A"
+    at = T0 + timedelta(minutes=2)
+    held = step(cfg, state, readings(at, 1000 + 9 * 398, {"g": charging(9)}))
+    assert limits_sent(held) == []
+    assert not held.state.chargers["g"].limit_follows
+
+
+def test_C5_if_the_charger_still_reports_32_A_the_limit_goes_again_at_once() -> None:
+    cfg = config(5.0)
+    paused = ControlState(
+        chargers={"g": ChargerState(paused_by_us=True, paused_at=T0 - timedelta(minutes=10))}
     )
-    assert limits_sent(after) == [9]  # (4.7 kW - 1 kW house) / 398 W, at once (U3)
-    assert all(c.urgent for c in after.commands if isinstance(c, SetChargerLimit))
+    reading = charging(0, power_w=0, status=ChargerStatus.PAUSED)
+    state, _, _ = run_constant(cfg, T0, timedelta(minutes=2), 1000, {"g": reading}, paused)
+    at = T0 + timedelta(minutes=2, seconds=10)
+    again = step(cfg, state, readings(at, 1000 + 16 * 398, {"g": charging(32, 16 * 398)}))
+    assert limits_sent(again) == [9]
+    assert all(c.urgent for c in again.commands if isinstance(c, SetChargerLimit))
 
 
 def test_C17_no_resume_while_less_than_minimum_fits() -> None:
@@ -523,7 +536,7 @@ def test_O11_the_addons_own_pauses_and_resumes_are_not_counted() -> None:
 
 
 def test_U4_after_a_resume_the_same_limit_again_is_not_a_resend() -> None:
-    # Each pause sets 0 A and each resume 32 A, so 6 A after every resume is new each time.
+    # Each pause sets 0 A and each resume 32 A, so 9 A after every resume is new each time.
     # Counted as resends, the addon gave up after three and left the charger at 32 A.
     cfg = config(5.0)
     paused = ControlState(
@@ -537,8 +550,7 @@ def test_U4_after_a_resume_the_same_limit_again_is_not_a_resend() -> None:
         }
     )
     reading = charging(0, power_w=0, status=ChargerStatus.PAUSED)
-    state, sent, _ = run_constant(cfg, T0, timedelta(minutes=2), 1000, {"g": reading}, paused)
-    assert [type(c) for _, c in sent] == [ResumeCharger]
-    at = T0 + timedelta(minutes=2)
-    after = step(cfg, state, readings(at, 1000 + 16 * 398, {"g": charging(32, 16 * 398)}))
-    assert limits_sent(after) == [9]
+    _, sent, _ = run_constant(cfg, T0, timedelta(minutes=2), 1000, {"g": reading}, paused)
+    commands = [c for _, c in sent]
+    assert [type(c) for c in commands] == [ResumeCharger, SetChargerLimit]
+    assert commands[1].current_a == 9
