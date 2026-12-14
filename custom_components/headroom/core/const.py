@@ -26,6 +26,10 @@ DEFAULT_MIN_UPDATE_INTERVAL = timedelta(seconds=30)
 READBACK_WAIT = timedelta(seconds=30)
 MAX_RESENDS = 3
 
+# O11: this many changes to a charger limit by someone else within the period tell the user.
+FOREIGN_CHANGES = 3
+FOREIGN_CHANGE_PERIOD = timedelta(hours=1)
+
 # Phase switching (C8 to C10).
 PHASE_UP_HOLD = timedelta(minutes=5)  # C9: room for the 3 phase minimum this long first.
 PHASE_CHANGE_GAP = timedelta(minutes=10)  # C10: at most one phase change this often.

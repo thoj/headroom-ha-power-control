@@ -1,0 +1,18 @@
+# Two recorded days drive the house load: Home Assistant's history download of the import
+# power, less what the charger drew then, since the simulated charger stands in for it. The
+# file here is a made-up sample; replace it with a winter month from the real home to see
+# which tariff step the addon would have held. Covers the replay in Simulation.md.
+name: replay of recorded history
+start: "2026-01-15T00:00:00"
+end: "2026-01-16T23:55:00"
+hour_budget_kwh: 5
+replay:
+  file: replay/sample_history.csv
+  import: sensor.power_import
+  subtract: [sensor.garage_power]
+chargers:
+  - name: garage
+    car: {capacity_kwh: 75, charge: 30, target: 80, plug_in: "17:00", ready_by: "07:00"}
+expect:
+  hours_over_budget: 0
+  highest_hour_at_least: 4.0

@@ -68,10 +68,10 @@ This step adds every remaining device, mode and safeguard to the control logic, 
 - [x] Dynamic budget: tariff steps, three highest hours on different days, month rollover (B4 to B10).
 - [x] Phase modes, and phase switching through the circuit limit (C6 to C10).
 - [x] Safety net: circuit limit with time to live and renewal, read-back and re-send (U4 to U10).
-- [ ] Limits-only mode with 0 A as the last resort (O1 to O11).
-- [ ] Safe mode, lost charger, overrides and the master switch (K6 to K8, C18).
-- [ ] Saving and loading the state object (N3).
-- [ ] Write the remaining scenarios, and replay the recorded winter month.
+- [x] Limits-only mode with 0 A as the last resort (O1 to O11).
+- [x] Safe mode, lost charger, overrides and the master switch (K6 to K8, C18).
+- [x] Saving and loading the state object (N3).
+- [ ] Write the remaining scenarios, and replay the recorded winter month. The scenarios and the replay are done; the winter month waits for the export from the real home (step 0).
 
 **Gate:** every scenario passes, every must requirement has a test, and the replayed month stays in the chosen tariff step.
 

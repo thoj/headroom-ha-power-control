@@ -204,3 +204,33 @@ def test_U10_safety_net_off_sends_no_circuit_limit() -> None:
 def test_U4_U8_nothing_changes_sends_only_renewals() -> None:
     result = _run("nothing_changes")
     assert all("renewed" in c.reason or "set" in c.reason for _, c in result.recorder.circuit_sent)
+
+
+def test_O2_O4_O5_O6_O7_limits_only_charger_never_pauses_and_uses_0_A_last() -> None:
+    result = _run("limits_only_charger")
+    assert not [s for s in result.recorder.sent if isinstance(s.command, PauseCharger)]
+
+
+def test_M5_K6_meter_goes_silent_and_safe_mode_starts() -> None:
+    result = _run("meter_silent")
+    assert any(r.safe_mode for r in result.recorder.rows)
+
+
+def test_C18_charge_now_skips_the_wait_and_goes_first() -> None:
+    _run("charge_now")
+
+
+def test_C18_excluded_charger_is_left_alone() -> None:
+    _run("excluded_charger")
+
+
+def test_K8_master_switch_hands_everything_back_and_takes_it_again() -> None:
+    _run("master_switch")
+
+
+def test_O10_O11_another_service_changing_the_limit_is_reported() -> None:
+    _run("other_service")
+
+
+def test_replay_of_recorded_history_drives_the_house_load() -> None:
+    _run("replay_sample")

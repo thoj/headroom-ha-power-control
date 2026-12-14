@@ -1,0 +1,28 @@
+# A tight budget: the heater is shed and the charger runs at 7 A. At 18:30 the
+# master switch goes off: the heater comes back on, the charger gets its maximum and its
+# circuit limit is released with no time to live. At 19:30 it goes on again and the addon
+# takes control back: the hour is already over, so the charger is paused. Covers K8.
+name: master switch
+start: "2026-01-15T17:00:00"
+end: "20:30"
+hour_budget_kwh: 4.5
+house_base_w: 1500
+loads:
+  - name: heater
+    rated_w: 2000
+chargers:
+  - name: garage
+    car: {capacity_kwh: 100, charge: 20, target: 100}
+overrides:
+  - {at: "18:30", master: false}
+  - {at: "19:30", master: true}
+expect:
+  sent_reason:
+    - "Master switch off: circuit limit for garage released at 16/16/16 A"
+    - "Master switch off: garage set to its maximum 16 A"
+    - "heater turned back on: master switch off"
+  current_at:
+    - {at: "18:20", charger: garage, at_most: 7}
+    - {at: "19:00", charger: garage, at_least: 16}
+    - {at: "19:35", charger: garage, at_most: 0}
+    - {at: "20:20", charger: garage, at_most: 7}

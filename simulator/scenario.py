@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 import yaml
 
-from custom_components.headroom.core.model import PhaseMode
+from custom_components.headroom.core.model import ControlMode, PhaseMode
 
 DEFAULT_TIMEZONE = "Europe/Oslo"
 
@@ -26,6 +26,7 @@ class CarSpec:
     target: float = 80.0
     ready_by: datetime | None = None
     plug_in: datetime | None = None
+    unplug: datetime | None = None  # The cable comes out; no plug-in again.
     max_current_a: int = 32
     phases: int = 3
     efficiency: float = 0.9
@@ -54,6 +55,10 @@ class ChargerSpec:
     circuit: str | None = None
     reports_current: bool = True
     phase_switch_s: float = 30.0
+    control_mode: ControlMode = ControlMode.FULL
+    # Limits only: when another service, such as Tibber, lets the car charge (O1). None
+    # means it always does.
+    service_windows: tuple[tuple[datetime, datetime], ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -63,6 +68,39 @@ class RestartSpec:
     charger: str
     at: datetime
     down_s: float = 60.0
+
+
+@dataclass(frozen=True)
+class OverrideSpec:
+    """At ``at`` the user turns charge now, excluded (C18) or the master switch (K8) on or off."""
+
+    at: datetime
+    kind: str  # charge_now, excluded or master
+    on: bool
+    charger: str | None = None
+
+
+@dataclass(frozen=True)
+class ForeignLimitSpec:
+    """At ``at`` another service sets the charger dynamic limit (O10, O11)."""
+
+    charger: str
+    at: datetime
+    limit_a: int
+
+
+@dataclass(frozen=True)
+class ReplaySpec:
+    """House load from recorded history, a Home Assistant history CSV (Simulation.md, Replay).
+
+    The house load is the import power minus the power of the listed entities, such as the
+    chargers that were charging then, which the simulated chargers stand in for.
+    """
+
+    file: Path
+    import_entity: str
+    subtract: tuple[str, ...] = ()
+    unit: str = "W"
 
 
 @dataclass(frozen=True)
@@ -145,6 +183,9 @@ class Scenario:
     offline_limit_a: int | None = None
     addon_stops_at: datetime | None = None  # Home Assistant stops for good (U6, U7).
     charger_restarts: tuple[RestartSpec, ...] = ()
+    overrides: tuple[OverrideSpec, ...] = ()
+    foreign_limits: tuple[ForeignLimitSpec, ...] = ()
+    replay: ReplaySpec | None = None
     events: tuple[EventSpec, ...] = ()
     expect: dict[str, Any] = field(default_factory=dict)
 
@@ -172,6 +213,7 @@ def _car(data: dict[str, Any], start: datetime, tz: ZoneInfo) -> CarSpec:
         target=float(data.get("target", 80)),
         ready_by=resolve_time(data["ready_by"], start, tz) if "ready_by" in data else None,
         plug_in=resolve_time(data["plug_in"], start, tz) if "plug_in" in data else None,
+        unplug=resolve_time(data["unplug"], start, tz) if "unplug" in data else None,
         max_current_a=int(data.get("max_current_a", 32)),
         phases=int(data.get("phases", 3)),
         efficiency=float(data.get("efficiency", 0.9)),
@@ -234,6 +276,28 @@ def _thermostat(data: dict[str, Any], start: datetime, tz: ZoneInfo, index: int)
     )
 
 
+def _override(data: dict[str, Any], start: datetime, tz: ZoneInfo) -> OverrideSpec:
+    at = resolve_time(data["at"], start, tz)
+    for kind in ("charge_now", "excluded"):
+        if kind in data:
+            return OverrideSpec(at, kind, bool(data[kind]), str(data["charger"]))
+    if "master" in data:
+        return OverrideSpec(at, "master", bool(data["master"]))
+    raise ValueError(f"override at {data['at']}: give charge_now, excluded or master")
+
+
+def _replay(data: dict[str, Any]) -> ReplaySpec:
+    unit = str(data.get("unit", "W"))
+    if unit not in ("W", "kW"):
+        raise ValueError("replay unit must be W or kW")
+    return ReplaySpec(
+        Path(data["file"]),
+        str(data["import"]),
+        tuple(str(e) for e in data.get("subtract", [])),
+        unit,
+    )
+
+
 def scenario_from_dict(data: dict[str, Any]) -> Scenario:
     """Build a scenario from parsed YAML."""
     tz = ZoneInfo(str(data.get("timezone", DEFAULT_TIMEZONE)))
@@ -257,6 +321,10 @@ def scenario_from_dict(data: dict[str, Any]) -> Scenario:
             circuit=str(c["circuit"]) if "circuit" in c else None,
             reports_current=bool(c.get("reports_current", True)),
             phase_switch_s=float(c.get("phase_switch_s", 30)),
+            control_mode=ControlMode(c.get("control_mode", ControlMode.FULL.value)),
+            service_windows=(
+                _windows(c["service_windows"], start, tz) if "service_windows" in c else None
+            ),
         )
         for i, c in enumerate(data.get("chargers", []))
     )
@@ -320,6 +388,12 @@ def scenario_from_dict(data: dict[str, Any]) -> Scenario:
         addon_stops_at=(
             resolve_time(data["addon_stops_at"], start, tz) if "addon_stops_at" in data else None
         ),
+        overrides=tuple(_override(o, start, tz) for o in data.get("overrides", [])),
+        foreign_limits=tuple(
+            ForeignLimitSpec(str(f["charger"]), resolve_time(f["at"], start, tz), int(f["limit_a"]))
+            for f in data.get("foreign_limits", [])
+        ),
+        replay=_replay(data["replay"]) if "replay" in data else None,
         charger_restarts=tuple(
             RestartSpec(
                 str(r["charger"]), resolve_time(r["at"], start, tz), float(r.get("down_s", 60))
@@ -334,4 +408,7 @@ def scenario_from_dict(data: dict[str, Any]) -> Scenario:
 def load_scenario(path: Path) -> Scenario:
     """Read one scenario file."""
     with path.open(encoding="utf-8") as handle:
-        return scenario_from_dict(yaml.safe_load(handle))
+        data = yaml.safe_load(handle)
+    if "replay" in data:  # The history file is found next to the scenario file.
+        data["replay"] = {**data["replay"], "file": str(path.parent / data["replay"]["file"])}
+    return scenario_from_dict(data)

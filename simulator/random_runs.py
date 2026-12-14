@@ -16,7 +16,7 @@ from datetime import time as clock_time
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from custom_components.headroom.core.model import PhaseMode
+from custom_components.headroom.core.model import ControlMode, PhaseMode
 
 from .runner import RunResult, run_scenario
 from .scenario import (
@@ -25,8 +25,10 @@ from .scenario import (
     ChargerSpec,
     CircuitSpec,
     EventSpec,
+    ForeignLimitSpec,
     LoadSpec,
     MeterSpec,
+    OverrideSpec,
     RestartSpec,
     Scenario,
     ThermostatSpec,
@@ -162,6 +164,49 @@ def generate(seed: int) -> Scenario:
     safety_net = rng.random() < 0.85
     ttl = rng.choice([5, 15, 30])
 
+    # Part 5: limits-only chargers that another service starts and stops, charge now,
+    # excluded chargers, the master switch, and another service changing a limit.
+    def service_windows() -> tuple[tuple[datetime, datetime], ...]:
+        out: list[tuple[datetime, datetime]] = []
+        at = start
+        for _ in range(rng.randint(1, 3)):
+            at += timedelta(minutes=rng.randrange(10, 300))
+            end = at + timedelta(minutes=rng.randrange(20, 240))
+            out.append((at, end))
+            at = end
+        return tuple(out)
+
+    def some_time() -> datetime:
+        return start + timedelta(minutes=rng.randrange(15 * 60))
+
+    chargers = [
+        replace(c, control_mode=ControlMode.LIMITS_ONLY, service_windows=service_windows())
+        if rng.random() < 0.25
+        else c
+        for c in chargers
+    ]
+    overrides: list[OverrideSpec] = []
+    for c in chargers:
+        if c.control_mode is ControlMode.FULL and rng.random() < 0.2:
+            overrides.append(OverrideSpec(some_time(), "charge_now", True, c.name))
+        if rng.random() < 0.1:
+            at = some_time()
+            overrides.append(OverrideSpec(at, "excluded", True, c.name))
+            if rng.random() < 0.7:
+                back = at + timedelta(minutes=rng.randrange(5, 180))
+                overrides.append(OverrideSpec(back, "excluded", False, c.name))
+    if rng.random() < 0.1:
+        at = some_time()
+        overrides.append(OverrideSpec(at, "master", False))
+        if rng.random() < 0.7:
+            overrides.append(
+                OverrideSpec(at + timedelta(minutes=rng.randrange(5, 120)), "master", True)
+            )
+    foreign = tuple(
+        ForeignLimitSpec(rng.choice(chargers).name, some_time(), rng.choice([6, 10, 16, 32]))
+        for _ in range(rng.choice([0, 0, 0, 1, 4]))
+    )
+
     dynamic = rng.random() < 0.35
     history = tuple(
         (date(day.year, day.month, d).isoformat(), round(rng.uniform(2, 14), 2))
@@ -200,6 +245,8 @@ def generate(seed: int) -> Scenario:
         safety_net=safety_net,
         circuit_ttl_min=ttl,
         charger_restarts=restarts,
+        overrides=tuple(sorted(overrides, key=lambda o: o.at)),
+        foreign_limits=foreign,
         events=tuple(events),
     )
 

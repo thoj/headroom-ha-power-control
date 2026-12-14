@@ -42,9 +42,23 @@ class ChargerState:
     phases_seen: int | None = None  # From power against current; 1 for a 1 phase car (C11).
     last_status: str | None = None  # U9: to see a cable plugged in.
     last_online: bool | None = None  # U9: to see a charger come back after a restart.
+    charge_now: bool = False  # C18: skips the not-before time and goes first; off at unplug.
+    excluded: bool = False  # C18: left alone, its draw counted as house load.
+    released: bool = False  # Its limit was set to its maximum on exclusion or master off.
+    other_service_noticed: bool = False  # O11: the user was told once.
+    seen_matching_a: int | None = None  # O11: the sent limit, once the charger reported it.
+    foreign_changes: int = 0  # O11: changes away from it that the addon did not make.
+    foreign_since: datetime | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            "charge_now": self.charge_now,
+            "excluded": self.excluded,
+            "released": self.released,
+            "other_service_noticed": self.other_service_noticed,
+            "seen_matching_a": self.seen_matching_a,
+            "foreign_changes": self.foreign_changes,
+            "foreign_since": _iso(self.foreign_since),
             "phases_seen": self.phases_seen,
             "last_status": self.last_status,
             "last_online": self.last_online,
@@ -74,6 +88,13 @@ class ChargerState:
             phases_seen=data.get("phases_seen"),
             last_status=data.get("last_status"),
             last_online=data.get("last_online"),
+            charge_now=bool(data.get("charge_now", False)),
+            excluded=bool(data.get("excluded", False)),
+            released=bool(data.get("released", False)),
+            other_service_noticed=bool(data.get("other_service_noticed", False)),
+            seen_matching_a=data.get("seen_matching_a"),
+            foreign_changes=int(data.get("foreign_changes", 0)),
+            foreign_since=_dt(data.get("foreign_since")),
         )
 
 
@@ -87,9 +108,11 @@ class CircuitState:
     sent_a: tuple[int, int, int] | None = None
     sent_at: datetime | None = None
     resend_reason: str | None = None  # U9: send again at once, and why.
+    released: bool = False  # Set to its rating with no time to live; no safety net now.
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            "released": self.released,
             "phases": self.phases,
             "phase_changed_at": _iso(self.phase_changed_at),
             "three_fits_since": _iso(self.three_fits_since),
@@ -108,6 +131,7 @@ class CircuitState:
             sent_a=None if sent is None else (int(sent[0]), int(sent[1]), int(sent[2])),
             sent_at=_dt(data.get("sent_at")),
             resend_reason=data.get("resend_reason"),
+            released=bool(data.get("released", False)),
         )
 
 
@@ -232,6 +256,7 @@ class ControlState:
     peak_hour_kwh: float = 0.0
     month_key: str | None = None
     month_complete: bool = False  # The controller has seen every hour of this month.
+    enabled: bool = True  # K8: the master switch.
 
     def copy(self) -> ControlState:
         """A copy safe to change without touching this one. Cheap: tuples are shared."""
@@ -296,6 +321,7 @@ class ControlState:
             "peak_hour_kwh": self.peak_hour_kwh,
             "month_key": self.month_key,
             "month_complete": self.month_complete,
+            "enabled": self.enabled,
         }
 
     @classmethod
@@ -327,4 +353,5 @@ class ControlState:
             peak_hour_kwh=float(data.get("peak_hour_kwh", 0.0)),
             month_key=data.get("month_key"),
             month_complete=bool(data.get("month_complete", False)),
+            enabled=bool(data.get("enabled", True)),
         )

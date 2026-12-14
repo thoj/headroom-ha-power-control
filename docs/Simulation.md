@@ -83,6 +83,11 @@ Version 1 starts with these scenarios. The last column names the requirements ea
 | A person interferes | Switches and targets changed by hand are left alone | L6, L7, T9 |
 | Loads shed after chargers pause | With the setting on, the charger is paused before a load is turned off | K9 |
 | Limits-only charger | Another service starts and stops charging; the addon sends limits only, starts at the minimum current, uses 0 A as the last resort and never pauses or resumes | O2, O4, O6, O7 |
+| Charge now | The car skips its not-before time and goes ahead of a higher priority charger, within the budget | C18 |
+| Excluded charger | Set to its maximum once, then left alone, and its draw counts as house load | C18 |
+| Master switch | Off: loads back on, charger at its maximum, circuit limit released; on: control comes back | K8 |
+| Another service changes the limit | The addon sets its limit again and tells the user once | O10, O11 |
+| Replay of recorded history | A history CSV drives the house load, less the charger the simulation stands in for | Replay |
 
 ## Rules checked on every tick
 
@@ -97,7 +102,8 @@ These rules are checked at every tick of every run, whatever the scenario. A run
 - No load is off longer than its maximum off time, and no thermostat is down longer than its maximum.
 - No thermostat stays turned down once its room is below the lowest room temperature.
 - No load is turned on that the addon did not turn off.
-- No pause, resume, start or stop is sent to a charger in limits-only mode.
+- No pause, resume, start or stop is sent to a charger in limits-only mode. Its limit may be 0 A, the last resort (O6).
+- An hour in which the master switch was off is not judged against the budget, and an excluded charger is never counted as one the addon could have reduced.
 - The two maximum limit actions are never called.
 - Every command has a reason.
 
@@ -111,4 +117,6 @@ Every run ends in pass or fail plus a short set of figures, so two versions of t
 - **Timeline:** a failed run writes a CSV file and a chart of power, budget and commands over time.
 - **Random runs:** the simulator generates days with random house load, plug-in times and charge levels from a seed. 1,000 seeds run every night, and a seed that fails becomes a named scenario.
 - **Replay:** recorded history of the import power sensor, exported from the real home as CSV, drives the house load. Replaying the worst winter month shows which tariff step the addon would have held.
+  - Export from Home Assistant's history page: pick the import power entity and the chargers' power entities, choose the month, and download the data as CSV. The file has the columns entity_id, state and last_changed.
+  - In the scenario, `replay` names the file, the import entity and the entities to subtract (the chargers, which the simulated chargers stand in for), and `unit` W or kW. `scenarios/replay_sample.yaml` shows the format with two made-up days.
 - **Speed:** a simulated day runs in under 1.5 seconds, so the whole scenario set finishes in under a minute. (Raised from 1 second in step 2 part 4, when phase tracking and the safety net took a day to about 1.03 s; the 27 scenarios then ran in 9 s.)

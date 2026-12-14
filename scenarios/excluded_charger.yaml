@@ -1,0 +1,23 @@
+# Two chargers share one budget. At 18:00 the drive charger is excluded: the addon sets it to
+# its maximum once and then leaves it alone, and counts what it draws as house load, so the
+# garage charger gets less. Covers C18.
+name: excluded charger
+start: "2026-01-15T17:00:00"
+end: "19:30"
+hour_budget_kwh: 7
+house_base_w: 1000
+chargers:
+  - name: garage
+    car: {capacity_kwh: 100, charge: 20, target: 100}
+  - name: drive
+    car: {capacity_kwh: 100, charge: 20, target: 100}
+overrides:
+  - {at: "18:00", charger: drive, excluded: true}
+expect:
+  sent_reason:
+    - "Excluded: drive set to its maximum 16 A"
+    - "Excluded: circuit limit for drive released at 16/16/16 A"
+  no_commands_to:
+    - {charger: drive, after: "18:00:20"}
+  current_at:
+    - {at: "18:30", charger: drive, at_least: 16}

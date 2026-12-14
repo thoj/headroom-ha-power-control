@@ -31,6 +31,9 @@ from custom_components.headroom.core import (
     ThermostatConfig,
     TurnOffLoad,
     TurnOnLoad,
+    set_charge_now,
+    set_enabled,
+    set_excluded,
     setup_commands,
     step,
 )
@@ -47,8 +50,9 @@ from .loads import SimSwitch, SimThermostat
 from .meter import SimMeter
 from .month import TrueMonth
 from .recorder import ChargerRow, Figures, Recorder, SentCommand, TickRow
+from .replay import ReplayHouse
 from .rules import REACTION_ALLOWANCE, RuleChecker, RuleViolationError
-from .scenario import Scenario, resolve_time
+from .scenario import OverrideSpec, Scenario, resolve_time
 
 
 @dataclass
@@ -104,6 +108,7 @@ def build_config(scenario: Scenario) -> ControlConfig:
                 priority=c.priority,
                 circuit_id=slug(c.circuit) if c.circuit else None,
                 car_id=f"{slug(c.name)}_car" if c.car is not None else None,
+                control_mode=c.control_mode,
             )
             for c in scenario.chargers
         ),
@@ -150,13 +155,22 @@ class _World:
     scenario: Scenario
     config: ControlConfig
     clock: SimClock
-    house: HouseLoad
+    house: HouseLoad | ReplayHouse
     meter: SimMeter
     chargers: dict[str, SimEaseeCharger]
     cars: dict[str, SimCar]
     circuits: dict[str, SimCircuit]
     switches: dict[str, SimSwitch] = field(default_factory=dict)
     rooms: dict[str, SimThermostat] = field(default_factory=dict)
+
+
+def _apply_override(config: ControlConfig, state: ControlState, spec: OverrideSpec) -> ControlState:
+    if spec.kind == "master":
+        return set_enabled(config, state, spec.on)
+    assert spec.charger is not None
+    if spec.kind == "charge_now":
+        return set_charge_now(config, state, slug(spec.charger), spec.on)
+    return set_excluded(config, state, slug(spec.charger), spec.on)
 
 
 def _circuits(scenario: Scenario, chargers: dict[str, SimEaseeCharger]) -> dict[str, SimCircuit]:
@@ -195,6 +209,7 @@ def _build_world(scenario: Scenario) -> _World:
             apply_delay=timedelta(seconds=spec.apply_delay_s),
             reports_current=spec.reports_current,
             phase_switch=timedelta(seconds=spec.phase_switch_s),
+            service_windows=spec.service_windows,
         )
         if spec.car is not None:
             car = spec.car
@@ -206,6 +221,7 @@ def _build_world(scenario: Scenario) -> _World:
                 phases=car.phases,
                 efficiency=car.efficiency,
                 plug_in_at=car.plug_in or scenario.start,
+                unplug_at=car.unplug,
                 ready_by=car.ready_by,
                 reports_soc=car.reports_soc,
             )
@@ -213,9 +229,13 @@ def _build_world(scenario: Scenario) -> _World:
         scenario=scenario,
         config=config,
         clock=SimClock(scenario.start, scenario.end, scenario.tick, scenario.tz),
-        house=HouseLoad(
-            scenario.house_base_w,
-            [LoadEvent(e.start, e.end, e.house_load_w) for e in scenario.events],
+        house=(
+            ReplayHouse.from_spec(scenario.replay)
+            if scenario.replay is not None
+            else HouseLoad(
+                scenario.house_base_w,
+                [LoadEvent(e.start, e.end, e.house_load_w) for e in scenario.events],
+            )
         ),
         meter=SimMeter(
             tz=scenario.tz,
@@ -310,8 +330,12 @@ def _simulate(world: _World, recorder: Recorder) -> None:
         local = world.clock.local(now)
         for cid, car in world.cars.items():
             charger = world.chargers[cid]
+            gone = car.unplug_at is not None and car.unplug_at <= now
             if charger.car is None and car.plug_in_at is not None and car.plug_in_at <= now:
-                charger.plug_in(car)
+                if not gone:
+                    charger.plug_in(car)
+            elif charger.car is car and gone:
+                charger.unplug()
         for spec in scenario.charger_restarts:
             if spec.at <= now < spec.at + tick:
                 world.chargers[slug(spec.charger)].restart(now, timedelta(seconds=spec.down_s))
@@ -377,6 +401,14 @@ def _simulate(world: _World, recorder: Recorder) -> None:
             for cid, car in world.cars.items()
             if car.reports_soc
         }
+        for change in scenario.overrides:  # C18, K8: the user changes a setting.
+            if change.at <= now < change.at + tick:
+                state = _apply_override(config, state, change)
+        for foreign in scenario.foreign_limits:  # O10: another service sets the limit.
+            if foreign.at <= now < foreign.at + tick:
+                world.chargers[slug(foreign.charger)].dynamic_limit_a = foreign.limit_a
+        if not state.enabled:
+            checker.uncontrolled = True  # K8: nothing is held to the budget this hour.
         restart = scenario.restart_at
         if restart is not None and restart <= now < restart + tick:
             state = ControlState.from_dict(json.loads(json.dumps(state.to_dict())))  # N3
@@ -456,7 +488,11 @@ def _simulate(world: _World, recorder: Recorder) -> None:
         checker.check_tick(
             now,
             true_projected_kwh=window_kwh + energy_kwh(import_w, left),
-            charger_currents={cid: c.current_a() for cid, c in world.chargers.items()},
+            charger_currents={  # C18: an excluded charger is not the addon's to reduce.
+                cid: c.current_a()
+                for cid, c in world.chargers.items()
+                if not state.charger(cid).excluded
+            },
             sheddable_on=sheddable_on,
         )
         recorder.rows.append(
@@ -622,6 +658,9 @@ def check_expectations(world: _World, recorder: Recorder, figures: Figures) -> l
         "offline_limit_reached",
         "limits_resent_after_restart",
         "max_circuit_updates",
+        "sent_reason",
+        "current_at",
+        "no_commands_to",
     }
     for key in set(expect) - known:
         failures.append(f"unknown expectation {key!r}")
@@ -667,6 +706,20 @@ def check_expectations(world: _World, recorder: Recorder, figures: Figures) -> l
         failures += _check_offline(world)
     if expect.get("limits_resent_after_restart"):
         failures += _check_resent(world, recorder)
+    for text in expect.get("sent_reason", []):
+        reasons = [s.command.reason for s in recorder.sent] + [
+            c.reason for _, c in recorder.circuit_sent
+        ]
+        reasons += [command for r in recorder.rows for command in r.commands]
+        if not any(str(text) in reason for reason in reasons):
+            failures.append(f"no command with a reason containing {text!r}")
+    for check in expect.get("current_at", []):
+        failures += _check_current_at(world, recorder, check)
+    for check in expect.get("no_commands_to", []):
+        after = resolve_time(check["after"], world.scenario.start, world.scenario.tz)
+        cid = slug(str(check["charger"]))
+        late = [s for s in recorder.sent if s.time >= after and s.command.charger_id == cid]
+        failures += [f"{s.time}: {cid} was sent {s.command.reason}" for s in late]
     if "max_pauses" in expect:
         pauses = [s for s in recorder.sent if isinstance(s.command, PauseCharger)]
         if len(pauses) > int(expect["max_pauses"]):
@@ -871,6 +924,22 @@ def _check_equal_split(world: _World, recorder: Recorder) -> list[str]:
         uneven = hi[0] - lo[0] > 1 and lo[0] < _cap_a(world, lo[1])
         rows.append((r.time, both and uneven))
     return _streak_failures(rows, f"{a} and {b} were split unevenly")
+
+
+def _check_current_at(world: _World, recorder: Recorder, check: dict[str, Any]) -> list[str]:
+    """The current a charger draws at one moment is within the given bounds."""
+    at = resolve_time(check["at"], world.scenario.start, world.scenario.tz)
+    cid = slug(str(check["charger"]))
+    row = next((r for r in recorder.rows if r.time >= at), None)
+    if row is None:
+        return [f"no row at {at}"]
+    current = row.chargers[cid].current_a
+    low, high = check.get("at_least"), check.get("at_most")
+    if low is not None and current < int(low):
+        return [f"{at}: {cid} draws {current} A, less than {low} A"]
+    if high is not None and current > int(high):
+        return [f"{at}: {cid} draws {current} A, more than {high} A"]
+    return []
 
 
 def _phase_changes(recorder: Recorder) -> list[tuple[datetime, str, int]]:

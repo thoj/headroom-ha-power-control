@@ -429,7 +429,23 @@ def test_U4_gives_up_after_three_resends() -> None:
             )
         }
     )
-    assert _over_budget_step(state).commands == ()
+    commands = _over_budget_step(state).commands
+    assert not [c for c in commands if isinstance(c, SetChargerLimit)]
+
+
+def test_O11_notifies_once_when_another_service_keeps_changing_the_limit() -> None:
+    state = ControlState(
+        chargers={
+            "g": ChargerState(
+                last_sent_a=9, resends=MAX_RESENDS, last_sent_at=HALF_HOUR - timedelta(minutes=1)
+            )
+        }
+    )
+    first = _over_budget_step(state)
+    (notice,) = first.commands
+    assert isinstance(notice, Notify)
+    assert notice.reason.startswith("Another service keeps changing the limit of Garage")
+    assert _over_budget_step(first.state).commands == ()
 
 
 def test_U4_resend_after_readback_wait_is_counted() -> None:
@@ -454,9 +470,10 @@ def test_R6_same_inputs_give_same_commands() -> None:
     assert first.state.to_dict() == second.state.to_dict()
 
 
-def test_O1_limits_only_arrives_in_step_two() -> None:
-    with pytest.raises(ValueError, match="step 2"):
-        config(chargers=[garage(control_mode=ControlMode.LIMITS_ONLY)])
+def test_O1_control_mode_is_a_setting_per_charger() -> None:
+    cfg = config(chargers=[garage(control_mode=ControlMode.LIMITS_ONLY)])
+    assert cfg.chargers[0].control_mode is ControlMode.LIMITS_ONLY
+    assert garage().control_mode is ControlMode.FULL
 
 
 def test_C1_charger_ids_are_unique() -> None:

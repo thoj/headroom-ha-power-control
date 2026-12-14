@@ -44,6 +44,7 @@ from .model import (
     TurnOffLoad,
     TurnOnLoad,
 )
+from .overrides import set_charge_now, set_enabled, set_excluded
 from .state import CarState, ChargerState, CircuitState, ControlState, ShedState
 
 __all__ = [
@@ -89,6 +90,9 @@ __all__ = [
     "ThermostatReading",
     "TurnOffLoad",
     "TurnOnLoad",
+    "set_charge_now",
+    "set_enabled",
+    "set_excluded",
     "setup_commands",
     "step",
 ]

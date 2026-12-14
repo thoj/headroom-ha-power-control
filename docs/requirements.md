@@ -89,7 +89,7 @@ Each Easee charger has its own settings, and the chargers share the available he
 - **C7 (must)** The addon sets the phase mode once, at setup, with `easee.set_charger_phase_mode`. It does not change the phase mode afterwards.
 - **C8 (must)** A switchable charger is moved between 1 and 3 phases through the circuit dynamic limit. Setting phase 3 to 0 A stops 3 phase charging ([Easee docs](https://developer.easee.com/docs/load-balancing)). The charger runs on 3 phases while there is room for its minimum current on 3 phases, and drops to 1 phase before it is paused. The circuit limit acts on every charger on the circuit, so a circuit switches as one: it drops to 1 phase only when none of its chargers keeps its minimum on 3 phases, and all chargers on a circuit must be switchable, or none.
 - **C9 (must)** A switchable charger returns to 3 phases only after headroom has covered its 3 phase minimum for 5 minutes.
-- **C10 (must)** A charger changes phase at most once every 10 minutes.
+- **C10 (must)** A charger changes phase at most once every 10 minutes. This limits the addon's own switching. Turning the master switch off or excluding a charger lets go of its circuit at once, back on 3 phases (K8, C18); after control is taken back, the next switch keeps the 10 minutes.
 - **C11 (must)** Power per ampere follows the phase mode in use and the voltage setting: 230 W for 1 phase, 398 W for 3 phase at 230 V, and 693 W for 3 phase at 400 V. Where the charger reports its current, power against current shows the phases really in use, so a car that charges on 1 phase only counts 230 W per ampere even at a 3 phase charger.
 - **C12 (must)** A charger is never set below its minimum current, which is 6 A unless the user raises it. When less is available, the charger is paused.
 - **C13 (must)** Headroom goes to the highest-priority charger that has a car needing energy, up to its maximum. What is left goes to the next one. Every charger that runs keeps its minimum first, so a lower-priority charger is paused only when even the higher-priority ones are down to their minimum, as the control order below sets out.
@@ -98,6 +98,8 @@ Each Easee charger has its own settings, and the chargers share the available he
 - **C16 (must)** A charger with no car connected, or a car that has stopped drawing, gets no share. A car drawing less than offered is counted at its real draw after 2 minutes.
 - **C17 (must)** A paused charger stays paused for at least 5 minutes. How often limits are sent is set out under charger updates.
 - **C18 (must)** Each charger has two overrides. Charge now ignores the plan but still respects the hour budget. Excluded makes the addon leave the charger alone and count its draw as ordinary house load.
+  - Charge now skips the not-before time (S12) and puts the charger first in the control order, ahead even of cars at risk, so it is reduced only after loads and thermostats are shed. It turns itself off when the cable is unplugged. It does not apply in limits-only mode (O8).
+  - When a charger is excluded, the addon resumes it if it paused it and sets its limit to its maximum, once. If every charger on its circuit is excluded, the circuit limit goes to the circuit rating on all 3 phases with no time to live, so the circuit does not fall to the offline limit. On a shared circuit, what an excluded charger draws is taken off the rating the others share, and the circuit is not held on 1 phase.
 - **C19 (should)** The addon warns when Easee's smart charging or a charge plan is active on a managed charger. It offers to turn smart charging off with `easee.smart_charging`.
 - **C20 (should)** At setup the addon offers to set a safe fallback current with `easee.set_circuit_offline_limit`. The charger uses it when it loses contact.
 - **C21 (must)** Chargers on one Easee circuit together get no more than the circuit's rated current, since Easee clamps them to it and the rest of the headroom would go unused.
@@ -142,6 +144,7 @@ In limits-only mode the addon caps a charger's current and does nothing else to 
 - **O9 (must)** The addon does not warn about smart charging or charge plans on the charger, and never turns them off.
 - **O10 (must)** No other service may set the dynamic limits on a managed charger. Tibber sets them only with its Pulse load balancing, so that feature stays off.
 - **O11 (should)** When the reported limit keeps differing from the one the addon sent, the addon reports that another service is changing the limit.
+  - It counts a change when the charger had reported the addon's limit and then reports another while the addon sent nothing new. Three in an hour, or giving up on re-sending (U4), notify the user once, until the limit matches again.
 
 ## Cars and state of charge
 
@@ -248,6 +251,7 @@ When there is headroom, it works down this list:
 - **K6 (must)** Safe mode starts when the meter is lost. Chargers drop to a fallback current, default their minimum, and loads and thermostats stay as they are.
 - **K7 (must)** A charger that stops answering is counted as house load at its last known draw until it returns.
 - **K8 (must)** A master switch turns the addon off. Shed loads are turned back on, thermostats are restored and chargers get their maximum current.
+  - Chargers the addon paused are resumed, and every circuit limit goes to the circuit rating on all 3 phases with no time to live, so nothing falls to the offline limit while the addon is off. The offline limit itself stays set. The hour totals and month peaks are still counted. When the switch is turned on again, the safety net and the charger limits are sent again at the next step.
 - **K9 (must)** A setting moves load shedding from step 2 to after step 4, for homes that prefer pausing a car to losing a load.
 
 ## Configuration and entities
@@ -336,6 +340,8 @@ Version 1 leaves these out to stay simple:
   - **Partly answered (2026-12-14):** the user has seen one charger on 3 phases at 10 A and the other on 1 phase at 10 A on the same circuit, so chargers on one circuit can run on different phases (often a car that charges on 1 phase only). The addon reads the phases in use from power against current (C11). Phase 2 and 3 at 0 A in the circuit limit still act on the whole circuit, so for now a shared circuit switches as one (C8). The probe's phase switch test (0.0.4) records both chargers while the circuit switches; if Easee keeps one on 3 phases, C8 changes.
 - [ ] easee_hass drops a circuit limit with no time to live when its cached values already match. With the safety net off, a circuit limit sent again after a charger restart (U9) may therefore not reach the charger. Is that a problem in practice? Test on the real chargers.
 - [ ] Should the addon read back the circuit limit? easee_hass has a circuit limit sensor on the circuit's master charger, disabled by default.
+- [ ] easee_hass raises an error, and sends nothing, when a charger dynamic limit with no time to live equals the value it already holds for the charger (found in its source, 2026-12-14). The addon only sends a limit that differs from the reported one (U1), but its cache and the reported value can differ for a moment, for example right after a call. The Home Assistant layer must treat this error as "already set", not as a failed call. Pyeasee also reports success on a server error, so only the read-back (U4) shows that a limit took effect. The probe's 0 A test (0.0.5) records both.
+- [ ] Letting go of a circuit (K8, C18) sends its rating with no time to live. If easee_hass holds the same values from the last safety net, it may drop that call (see above), and the circuit then falls to the offline limit when the safety net runs out. Test on the real chargers; if it happens, the Home Assistant layer must make the call reach the charger, for example by sending a different value first.
   - **Partly answered (2026-12-14):** the two chargers on the real home, Høyre and Venstre, share one circuit rated 20 A. So both together draw at most 20 A per phase, a charger limit above 20 A is clamped to 20 A, and the circuit dynamic limit sets the safety net and the phases for both at once. Still open: whether the per-charger limits decide the split, which needs two cars charging at the same time.
 - [x] Which amsleser.no values arrive as Home Assistant entities on the installed firmware: hour import, month threshold, month maximum?
   - **Answer (2026-12-14, Pow-K+ firmware v2.3.6):** all three do. Active import (W) updates about every 10 s and Current hour used (kWh) about every 12.5 s, so M3's summing of power is only a fallback. Tariff threshold (kWh) is the month threshold for B6; it showed 15.00 kWh. Month max (kWh) is the **average of the three month peaks**, not the highest hour: peaks 15.64, 13.50 and 15.55 kWh average to the 14.90 it showed. Current month peak 1, 2 and 3 are entities too, so the addon's own B7 calculation can be checked against them.
@@ -355,6 +361,10 @@ Version 1 leaves these out to stay simple:
 - [x] How does the three-peak average count days early in the month, before there are three?
   - **Decided (2026-12-14):** missing days count as zero (B7).
 - [ ] Does the reader's tariff threshold and month peaks reset at the start of a month, and how late? The addon ignores them for the first hour of a month; the probe can record the change on 1 January.
+- [x] What does charge now do, and when does it end?
+  - **Decided (2026-12-14):** it skips the not-before time and goes first in the control order, within the hour budget, and turns off when the cable is unplugged (C18).
+- [x] When the master switch is off or a charger is excluded, how does the addon let go of the circuit?
+  - **Decided (2026-12-14):** it sends the circuit rating on all 3 phases with no time to live, and the charger limit at its maximum (K8, C18).
 - [x] Should heat pumps be registered as thermostats, given how slowly they react to a lower target?
   - **Decided (2026-12-14):** they may be registered, and the setup flow warns that a heat pump reacts too slowly to help much within the hour.
 

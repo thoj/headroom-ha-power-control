@@ -49,8 +49,21 @@ STEP_SCOPE: dict[int, set[str]] = {
     },
     # Step 2 grows part by part (docs/Implementation.md): part 1 several chargers and cars,
     # part 2 loads and thermostats in one shed order, part 3 the dynamic budget, part 4
-    # phase switching and the safety net.
+    # phase switching and the safety net, part 5 limits-only mode, overrides and the
+    # master switch.
     2: {
+        "O1",
+        "O2",
+        "O3",
+        "O4",
+        "O5",
+        "O6",
+        "O7",
+        "O8",
+        "O9",
+        "O10",
+        "C18",
+        "K8",
         "C6",
         "C7",
         "C8",

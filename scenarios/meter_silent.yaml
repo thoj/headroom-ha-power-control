@@ -1,0 +1,17 @@
+# The meter stops reporting at 18:00. Within 60 seconds the addon is in safe mode and the
+# charger drops to its minimum. Covers M5 and K6.
+name: meter goes silent
+start: "2026-01-15T17:00:00"
+end: "19:00"
+hour_budget_kwh: 8
+house_base_w: 1500
+meter: {silent_from: "18:00"}
+chargers:
+  - name: garage
+    car: {capacity_kwh: 100, charge: 20, target: 100}
+expect:
+  sent_reason:
+    - "meter lost"
+  current_at:
+    - {at: "17:50", charger: garage, at_least: 8}
+    - {at: "18:01:30", charger: garage, at_most: 6}

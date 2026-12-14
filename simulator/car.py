@@ -17,6 +17,7 @@ class SimCar:
     phases: int = 3
     efficiency: float = 0.9
     plug_in_at: datetime | None = None
+    unplug_at: datetime | None = None
     ready_by: datetime | None = None
     reached_target_at: datetime | None = None
     reports_soc: bool = True  # False: the car is offline, so only assumed charge exists.

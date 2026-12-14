@@ -17,6 +17,7 @@ from custom_components.headroom.core.model import (
     ChargerReading,
     Command,
     ControlConfig,
+    ControlMode,
     PauseCharger,
     ResumeCharger,
     SetChargerLimit,
@@ -46,6 +47,7 @@ class RuleChecker:
     _over_total: timedelta = timedelta(0)  # All of it, to catch many short stretches.
     _over_streak: timedelta = timedelta(0)
     budget_kwh: float = 0.0  # The true budget of this window, set as it starts (B5, B8).
+    uncontrolled: bool = False  # K8: the master switch was off at some point this window.
 
     def __post_init__(self) -> None:
         self.budget_kwh = self.config.budget.hour_budget_kwh
@@ -53,7 +55,7 @@ class RuleChecker:
     _cold_since: dict[str, datetime] = field(default_factory=dict)
     _unavailable_at: dict[str, datetime] = field(default_factory=dict)
     _stopped_at: datetime | None = None
-    _circuit_last: dict[str, tuple[tuple[int, int, int], datetime, datetime | None]] = field(
+    _circuit_last: dict[str, tuple[tuple[int, int, int], datetime, datetime | None, int]] = field(
         default_factory=dict
     )
 
@@ -76,6 +78,11 @@ class RuleChecker:
         for charger_id, sent in by_charger.items():
             charger = self.config.charger(charger_id)
             reading = readings.get(charger_id)
+            limits_only = charger.control_mode is ControlMode.LIMITS_ONLY
+            if limits_only and any(isinstance(c, PauseCharger | ResumeCharger) for c in sent):
+                raise RuleViolationError(  # O2
+                    f"{now}: pause or resume sent to {charger.name}, which is in limits-only mode"
+                )
             budget_reduction = any(
                 isinstance(c, PauseCharger) or (isinstance(c, SetChargerLimit) and c.urgent)
                 for c in sent
@@ -83,7 +90,11 @@ class RuleChecker:
             for command in sent:
                 if not isinstance(command, SetChargerLimit):
                     continue
-                if not charger.min_current_a <= command.current_a <= charger.max_current_a:
+                zero = limits_only and command.current_a == 0  # O6: the last resort.
+                if (
+                    not zero
+                    and not charger.min_current_a <= command.current_a <= charger.max_current_a
+                ):
                     raise RuleViolationError(
                         f"{now}: {charger.name} limit {command.current_a} A is outside "
                         f"{charger.min_current_a} to {charger.max_current_a} A"
@@ -135,21 +146,24 @@ class RuleChecker:
         currents = command.currents_a
         if any(not 0 <= a <= 40 for a in currents):
             raise RuleViolationError(f"{now}: circuit limit {currents} outside 0 to 40 A")
-        if self.config.safety_net and command.ttl_minutes <= 0:
+        released = "released at" in command.reason  # K8, C18: let go of, on purpose.
+        if self.config.safety_net and command.ttl_minutes <= 0 and not released:
             raise RuleViolationError(f"{now}: safety net sent with no time to live")
         phases = 1 if min(currents[1], currents[2]) < 6 else 3
         last = self._circuit_last.get(command.circuit_id)
         if last is not None:
-            last_currents, last_at, last_phase_change = last
+            last_currents, last_at, last_phase_change, last_ttl = last
             last_phases = 1 if min(last_currents[1], last_currents[2]) < 6 else 3
             if phases != last_phases:
-                if last_phase_change is not None and now - last_phase_change < PHASE_GAP:
+                gap_kept = last_phase_change is None or now - last_phase_change >= PHASE_GAP
+                if not gap_kept and not released:  # C10; letting go is the user's own act.
                     raise RuleViolationError(
                         f"{now}: {command.circuit_id} changed phase again within {PHASE_GAP}"
                     )
                 last_phase_change = now
             elif (
                 currents == last_currents
+                and last_ttl == command.ttl_minutes  # A safety net after a release is new.
                 and now - last_at < timedelta(minutes=command.ttl_minutes) / 2  # U8
                 and "sent again" not in command.reason
             ):
@@ -159,7 +173,12 @@ class RuleChecker:
                 )
         else:
             last_phase_change = None
-        self._circuit_last[command.circuit_id] = (currents, now, last_phase_change)
+        self._circuit_last[command.circuit_id] = (
+            currents,
+            now,
+            last_phase_change,
+            command.ttl_minutes,
+        )
 
     def check_shed(
         self,
@@ -218,6 +237,9 @@ class RuleChecker:
         """No hour ends over budget while a charger was above its minimum or a load still on."""
         over_with_room, over_total = self._over_with_room, self._over_total
         self._over_with_room = self._over_total = timedelta(0)
+        if self.uncontrolled:
+            self.uncontrolled = False
+            return  # K8: with the master switch off the house is on its own.
         budget = self.budget_kwh
         too_long = over_with_room > timedelta(0) or over_total > MANY_SHORT_STRETCHES
         if total_kwh > budget + 1e-6 and too_long:

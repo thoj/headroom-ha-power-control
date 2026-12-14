@@ -1,0 +1,20 @@
+# Another service keeps setting the charger limit to 16 A. The addon sets its own limit
+# again each time, gives up after three tries, and tells the user once that another service
+# is changing the limit. Covers O10 and O11.
+name: another service changes the limit
+start: "2026-01-15T17:00:00"
+end: "18:30"
+hour_budget_kwh: 5
+house_base_w: 2000
+chargers:
+  - name: garage
+    car: {capacity_kwh: 100, charge: 20, target: 100}
+foreign_limits:
+  - {at: "17:30", charger: garage, limit_a: 16}
+  - {at: "17:32", charger: garage, limit_a: 16}
+  - {at: "17:34", charger: garage, limit_a: 16}
+  - {at: "17:36", charger: garage, limit_a: 16}
+  - {at: "17:38", charger: garage, limit_a: 16}
+expect:
+  notified: "Another service keeps changing the limit of garage"
+  max_notifications_per_hour: 1

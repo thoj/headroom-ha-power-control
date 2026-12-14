@@ -64,7 +64,10 @@ class SimEaseeCharger:
     reports_current: bool = True
     phase_switch: timedelta = timedelta(seconds=30)  # Charging stops this long on a change.
     offline_until: datetime | None = None
+    # Limits only (O1): another service lets the car charge only in these windows.
+    service_windows: tuple[tuple[datetime, datetime], ...] | None = None
     session_energy_kwh: float = 0.0
+    _service_on: bool = True
     _phases_seen: int | None = None
     _switching_until: datetime | None = None
     _switching: bool = False
@@ -130,6 +133,8 @@ class SimEaseeCharger:
     def update(self, now: datetime) -> None:
         """Once a tick: a change of phases while charging stops it for a while."""
         self._offline_now = self.offline(now)
+        windows = self.service_windows
+        self._service_on = windows is None or any(a <= now < b for a, b in windows)
         phases = self.phases_in_use
         if self._phases_seen is not None and phases != self._phases_seen and self.desired_a():
             self._switching_until = now + self.phase_switch
@@ -163,7 +168,7 @@ class SimEaseeCharger:
         """The current the car would draw with no circuit in the way."""
         if self.car is None or self.car.full or self.paused:
             return 0
-        if self._offline_now:
+        if self._offline_now or not self._service_on:
             return 0
         limit = self.hardware_max_a if self.dynamic_limit_a is None else self.dynamic_limit_a
         if limit < EASEE_MIN_CURRENT_A:

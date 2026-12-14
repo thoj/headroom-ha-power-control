@@ -1,0 +1,26 @@
+# Two chargers on one budget. The drive car may not charge before 22:00 and has the lower
+# priority. At 18:00 charge now is turned on for it: it starts at once and goes ahead of the
+# garage, still within the budget. When it is unplugged at 20:00, charge now turns itself
+# off. Covers C18.
+name: charge now
+start: "2026-01-15T17:00:00"
+end: "21:00"
+hour_budget_kwh: 6
+house_base_w: 1000
+chargers:
+  - name: garage
+    priority: 1
+    car: {capacity_kwh: 100, charge: 20, target: 100}
+  - name: drive
+    priority: 2
+    car: {capacity_kwh: 100, charge: 20, target: 100, not_before: "22:00", unplug: "20:00"}
+overrides:
+  - {at: "18:00", charger: drive, charge_now: true}
+expect:
+  hours_over_budget: 0
+  current_at:
+    - {at: "17:30", charger: drive, at_most: 0}
+    - {at: "18:02", charger: drive, at_least: 6}
+    - {at: "18:02", charger: garage, at_most: 0}
+    - {at: "18:45", charger: drive, at_least: 7}
+    - {at: "18:45", charger: garage, at_most: 6}

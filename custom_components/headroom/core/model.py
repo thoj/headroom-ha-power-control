@@ -52,7 +52,7 @@ class ControlMode(StrEnum):
     """How much of a charger the addon controls (O1)."""
 
     FULL = "full control"
-    LIMITS_ONLY = "limits only"  # Arrives in step 2.
+    LIMITS_ONLY = "limits only"  # Another service starts and stops charging (O1 to O11).
 
 
 class ChargerStatus(StrEnum):
@@ -270,8 +270,6 @@ class ControlConfig:
         cars = {c.id for c in self.cars}
         linked: set[str] = set()
         for charger in self.chargers:
-            if charger.control_mode is not ControlMode.FULL:
-                raise ValueError(f"{charger.name}: limits-only mode arrives later in step 2")
             if charger.circuit_id is not None and charger.circuit_id not in circuits:
                 raise ValueError(f"{charger.name}: unknown circuit {charger.circuit_id}")
             if charger.car_id is not None:
@@ -515,9 +513,11 @@ Command = (
 class ChargerView:
     """One charger as the entities show it (E, for each charger)."""
 
-    state: str  # charging, limited, paused, waiting, done or idle
+    state: str  # charging, limited, paused, waiting, done, idle, excluded or off
     allocated_a: int
     phases: int = 3
+    charge_now: bool = False  # C18
+    excluded: bool = False  # C18
 
 
 @dataclass(frozen=True)
@@ -579,3 +579,4 @@ class Status:
     loads: Mapping[str, LoadView] = field(default_factory=dict)
     thermostats: Mapping[str, LoadView] = field(default_factory=dict)
     month: MonthBudget | None = None
+    enabled: bool = True  # K8: the master switch.
