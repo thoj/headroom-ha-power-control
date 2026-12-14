@@ -146,6 +146,8 @@ the **+** menu if it is not there). Without anyone doing anything it records:
   `last_reported`.
 - **Plug-in limits** (`sensor.headroom_probe_plug_in_limits_answer`): see
   [Plug-in limits](#plug-in-limits).
+- **Limit changes by others** (`sensor.headroom_probe_limit_changes_by_others_answer`): see
+  [Limit changes by others](#limit-changes-by-others).
 
 Before the session:
 
@@ -398,6 +400,40 @@ plug-in with `limit_at_plug_in_a`, `smart_charging_at_plug_in`, `changes` (`afte
 `to_a`, `status`, `reason_no_current`, `by`, `probe_sends`), `charging_after_s` and
 `unplugged_after_s`; `probe_sends` lists the probe send windows used.
 
+### Limit changes by others
+
+What it answers: with smart charging off, Høyre's reported limit changed from 32 A to 20 A (its
+value before a pause) 50 s after a resume, and neither the probe nor the user sent it. The
+plug-in summary only covers the first 5 minutes after a plug-in. This one keeps every change of
+each charger's reported dynamic limit, at any time of day, to show who else sets it and when:
+after every resume, at set times, or at random. It is passive and sends nothing, so it can run
+overnight.
+
+It is built from the timeline, when the probe starts and then live. Each change is listed with
+its time, the old and new value, the status, reason for no current and smart charging switch
+known at that moment, and the seconds since the charger was plugged in. `unavailable` keeps the
+last value, so a flap is not a change, and values first seen after a restart are not a change.
+The last 200 changes per charger are kept, as far back as the timeline goes.
+
+Each change is marked:
+
+- `probe`: up to 15 s after a call the probe sent to that charger: a limit call (the number,
+  **Test all targets**, **Restore initial limit**, the split test) or a call of the pause,
+  phase switch, 0 A or resume order test. `since_probe_call_s` and `last_probe_call` say which.
+- `during probe test`: while a probe test ran on that charger, but not right after one of its
+  calls, such as the 20 A that came 50 s after a resume.
+- `other`: anything else.
+
+Limit calls are known since the last restart (the last 30), test calls as long as a test keeps
+its full record; earlier tests kept only as summaries count as test windows.
+
+The answer has one line per charger with how many changes were not the probe's and the last
+three, for example `Høyre: 2 not by the probe; 19:53:58 32>20 A (during test, 50.0 s after a
+probe call); 22:00:00 20>16 A (charging)`. What to send back:
+`summaries.foreign_limits.details` from the diagnostics download: `per_charger` lists each
+change (`at`, `from_a`, `to_a`, `status`, `reason_no_current`, `smart_charging`,
+`since_plug_in_s`, `by`, `since_probe_call_s`, `last_probe_call`), and `counts` totals them.
+
 After the session, press **Log probe report** and download diagnostics. The circuit summary
 and the split test results are under `summaries.circuit`, the pause/resume test under
 `summaries.pause`, the phase switch test under `summaries.phase_switch`, the 0 A limit test under
@@ -459,6 +495,8 @@ limits under `summaries.plugin_limits`, the other Step 2 checks under `summaries
   is awaited straight after the resume call, with nothing in between.
 - **Plug-in limits:** fed every timeline sample, like the status and session summaries. Probe
   sends are matched when the summary is shown, from the kept test results and the limit calls.
+- **Limit changes by others:** fed every timeline sample too. The probe's own calls are taken
+  from `probe.calls` and every `sent_at` in the kept test records when the summary is shown.
 - **Control-like step:** `async_track_time_interval` every 10 s, plus
   `async_track_state_change_event` and `async_track_state_report_event` on the meter entities.
 - **Test card:** `hass.http.async_register_static_paths([StaticPathConfig(...)])` in `async_setup`.

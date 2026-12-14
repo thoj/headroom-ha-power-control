@@ -75,6 +75,7 @@ from .easee import (
     charger_id_of,
     describe_device_entities,
 )
+from .foreign import ForeignLimits, probe_calls
 from .freshness import Freshness
 from .pause import PauseTest
 from .phase import PhaseSwitchTest
@@ -121,6 +122,7 @@ QUESTIONS: dict[str, str] = {
     "resume_order": "When a charger dynamic limit is sent right after the easee.action_command "
     "resume call returns, does it survive, or does the 32 A Easee sets on resume win?",
     "plugin_limits": "What sets the charger dynamic limit right after plug-in, and to what?",
+    "foreign_limits": "Who else changes the charger dynamic limit, and when, at any time of day?",
 }
 # Answer sensor names for the keys that are not Q1 to Q8.
 TITLES: dict[str, str] = {
@@ -134,6 +136,7 @@ TITLES: dict[str, str] = {
     "zero_limit": "0 A limit test",
     "resume_order": "Resume order test",
     "plugin_limits": "Plug-in limits",
+    "foreign_limits": "Limit changes by others",
 }
 
 MAIN = "main"  # key of the charger picked in setup; subentry chargers use the subentry id
@@ -342,6 +345,8 @@ class Probe:
         self.resume = ResumeOrderTest(self)
         # Plug-in limits: dynamic limit changes after each plug-in (passive).
         self.plugins = PluginLimits(self.timeline)
+        # Limit changes by others: every dynamic limit change the probe did not make (passive).
+        self.foreign = ForeignLimits(self.timeline)
         self.timeline.providers["freshness"] = lambda: {
             e: f.to_store() for e, f in self.freshness.items()
         }
@@ -371,7 +376,13 @@ class Probe:
         self.analysis.replay(samples)
         self.sessions.replay(samples)
         self.plugins.replay(samples)
-        self.timeline.listeners += [self.analysis.feed, self.sessions.feed, self.plugins.feed]
+        self.foreign.replay(samples)
+        self.timeline.listeners += [
+            self.analysis.feed,
+            self.sessions.feed,
+            self.plugins.feed,
+            self.foreign.feed,
+        ]
         self.timeline.marker("start")
         hass = self.hass
         self.timeline.register(self.power_entity, None, "meter_power")
@@ -1031,6 +1042,7 @@ class Probe:
             "zero_limit": (self.zero.answer(), self.zero.details()),
             "resume_order": (self.resume.answer(), self.resume.details()),
             "plugin_limits": self._plugin_limits(),
+            "foreign_limits": self._foreign_limits(),
         }
         result = {
             key: {"question": QUESTIONS[key], "answer": answer[:255], "details": details}
@@ -1288,6 +1300,10 @@ class Probe:
     def _plugin_limits(self) -> tuple[str, dict[str, Any]]:
         windows = probe_send_windows(self)
         return self.plugins.answer(windows), self.plugins.details(windows)
+
+    def _foreign_limits(self) -> tuple[str, dict[str, Any]]:
+        calls, tests = probe_calls(self), probe_send_windows(self)
+        return self.foreign.answer(calls, tests), self.foreign.details(calls, tests)
 
     def _soc(self) -> tuple[str, dict[str, Any]]:
         now = dt_util.utcnow().timestamp()

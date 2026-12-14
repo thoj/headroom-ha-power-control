@@ -116,6 +116,10 @@ EASEE_RESUME_A: Final = 32  # the charger dynamic limit Easee set on resume on t
 PLUGIN_WINDOW_S: Final = 300.0
 PLUGINS_KEPT: Final = 10  # per charger
 PROBE_SEND_TAIL_S: Final = 30.0  # a change this long after a probe send still counts as probe
+# Limit changes by others: a change this soon after a probe call counts as the probe's (the
+# reported limit follows a call within about 6 s on the real home), and how many are kept.
+PROBE_CALL_TAIL_S: Final = 15.0
+FOREIGN_KEPT: Final = 200  # per charger
 
 CARD_FILE: Final = "headroom-probe-card.js"
 CARD_URL: Final = f"/{DOMAIN}/{CARD_FILE}"
