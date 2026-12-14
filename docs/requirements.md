@@ -1,0 +1,348 @@
+# Requirements: simple power-limit addon for Home Assistant
+
+Dec 13, 2026 · @Thomas Jäger
+
+## Purpose and scope
+
+The addon keeps the home's grid import in every clock hour under a tariff limit. It does this by throttling Easee chargers, switching off chosen loads and turning down thermostats, while still getting each car charged by its deadline. It is named Headroom and is installed through HACS as a custom integration.
+
+Version 1 supports exactly four device types:
+
+- **Meter:** an amsleser.no type AMS reader.
+- **Chargers:** one or more Easee chargers.
+- **Loads:** any Home Assistant switch entity.
+- **Thermostats:** any Home Assistant climate entity in heating mode.
+
+Two goals shape every requirement below:
+
+- **Simple to run.** Setup happens in the Home Assistant UI with no YAML, and a working install needs only a meter, an hour budget and one charger.
+- **Easy to extend.** Meter, charger, load and thermostat each sit behind a small interface, so other brands can be added without touching the control logic.
+
+## Terms
+
+| Term | Meaning |
+| --- | --- |
+| Hour budget | The most energy, in kWh, the home may import from the grid in one clock hour. |
+| Tariff step | One band of the grid company's capacity charge, for example 5–10 kWh per hour. |
+| Projected hour use | Energy imported so far this hour, plus current power multiplied by the time left in the hour. |
+| Headroom | Hour budget minus safety margin minus projected hour use. Positive means there is room to add load. |
+| Charger | One Easee charging point that the addon may start, pause and set a current limit on. |
+| Car | The vehicle expected at a charger, with a battery size and a state of charge. |
+| Assumed state of charge | A battery level the user types in or the addon estimates, used when the car reports nothing. |
+| Sheddable load | A switch the addon may turn off to free up headroom, and turns back on afterwards. |
+| Thermostat | A climate entity whose target temperature the addon may lower to free up headroom, and restores afterwards. |
+
+## Meter input
+
+The addon reads the meter through the Home Assistant entities that the amsleser.no reader creates over MQTT. It does not talk to the reader directly.
+
+- **M1 (must)** Every meter value is a Home Assistant entity that the user picks during setup. Any sensor with the right unit works, so the addon is not tied to one reader.
+- **M2 (must)** Two values are required: active import power in W, and energy imported so far this clock hour in kWh.
+- **M3 (must)** When the reader gives no value for this hour's import, the addon builds it by summing import power over time. The meter's own cumulative counter is not enough, because Norwegian meters update it only once an hour.
+- **M4 (should)** Two more entities are optional: current active month threshold, and maximum hour this month. The reader's MQTT payload lists both, together with consumption this hour ([amsleser.no wiki](https://wiki.amsleser.no/en/api/mqtt)).
+- **M5 (must)** The meter counts as lost when no new power value has arrived for 60 seconds. The addon then enters safe mode, described under control behaviour.
+- **M6 (must)** Hour boundaries follow the Home Assistant clock. The safety margin covers the few seconds the meter's own clock may differ.
+- **M7 (must)** Only import counts. Export and solar production are ignored in version 1.
+
+## Hour budget and tariff threshold
+
+The hour budget is a fixed kWh value by default. In dynamic mode it rises to the top of the tariff step the month has already landed in.
+
+- **B1 (must)** The budget is measured in kWh per clock hour. The window length is one constant in the code, so a 15-minute window can be added later.
+- **B2 (must)** Static mode is the default. The user sets one hour budget, and it can be changed at any time through an entity.
+- **B3 (must)** A safety margin, default 0.3 kWh, is subtracted from the budget before any comparison.
+- **B4 (must)** The tariff steps are a list of upper limits the user can edit. The default list is 2, 5, 10, 15, 20 and 25 kWh.
+- **B5 (must)** In dynamic mode the effective budget is the upper limit of the month's current step, and never lower than the static budget.
+- **B6 (must)** The month's current step comes from the threshold entity when one is picked. Otherwise the addon works it out from its own stored hourly totals.
+- **B7 (must)** The addon's own calculation uses the average of the three highest hours on three different days in the month. This matches how Norwegian grid companies set the charge ([ad-ElectricalManagement README](https://github.com/Pythm/ad-ElectricalManagement)).
+- **B8 (must)** The addon never goes over the static budget on purpose to reach a higher step. The budget rises only after the month is already in that step.
+- **B9 (should)** The user can set a ceiling that the dynamic budget never passes.
+- **B10 (must)** At the start of a new month the effective budget returns to the static budget.
+
+Example: the static budget is 5 kWh. A cold week pushes the month's three-peak average to 6.1 kWh, which is the 5–10 step. From then on the effective budget is 10 kWh until the month ends.
+
+## Chargers
+
+Each Easee charger has its own settings, and the chargers share the available headroom in priority order.
+
+| Setting per charger | Values | Default |
+| --- | --- | --- |
+| Easee charger | Device from the Easee integration | Required |
+| Status entity | Sensor showing connected, charging, paused or done | Required |
+| Power entity | Sensor in W or kW | Required |
+| Phase mode | 1 phase, 3 phase or switchable | 3 phase |
+| Line voltage | 230 V or 400 V | 230 V |
+| Minimum current | 6–32 A | 6 A |
+| Maximum current | 6–32 A | 16 A |
+| Priority | 1 is highest | Order added |
+| Linked car | One car, or none | None |
+| Control mode | Full control or limits only | Full control |
+
+- **C1 (must)** The addon handles one or more chargers. Chargers are added and removed in the UI without a restart.
+- **C2 (must)** The addon controls a charger only through the actions of the Easee integration ([easee\_hass](https://github.com/nordicopen/easee_hass)).
+- **C3 (must)** The current for one charger is set with `easee.set_charger_dynamic_limit`.
+- **C4 (must)** The addon never calls `easee.set_charger_max_limit` or `easee.set_circuit_max_limit`. The integration labels both with a caution against automated use.
+- **C5 (must)** Pause and resume are sent with `easee.action_command`.
+- **C6 (must)** Each charger has its own phase mode: 1 phase, 3 phase or switchable. The same car is assumed to use the same charger every time, so a car that cannot charge on 3 phases gets a charger set to 1 phase.
+- **C7 (must)** The addon sets the phase mode once, at setup, with `easee.set_charger_phase_mode`. It does not change the phase mode afterwards.
+- **C8 (must)** A switchable charger is moved between 1 and 3 phases through the circuit dynamic limit. Setting phase 3 to 0 A stops 3 phase charging ([Easee docs](https://developer.easee.com/docs/load-balancing)). The charger runs on 3 phases while there is room for its minimum current on 3 phases, and drops to 1 phase before it is paused.
+- **C9 (must)** A switchable charger returns to 3 phases only after headroom has covered its 3 phase minimum for 5 minutes.
+- **C10 (must)** A charger changes phase at most once every 10 minutes.
+- **C11 (must)** Power per ampere follows the phase mode in use and the voltage setting: 230 W for 1 phase, 398 W for 3 phase at 230 V, and 693 W for 3 phase at 400 V.
+- **C12 (must)** A charger is never set below its minimum current, which is 6 A unless the user raises it. When less is available, the charger is paused.
+- **C13 (must)** Headroom goes to the highest-priority charger that has a car needing energy, up to its maximum. What is left goes to the next one.
+- **C14 (must)** When load must come down, the lowest-priority charger is reduced first.
+- **C15 (must)** Chargers with equal priority split the headroom evenly.
+- **C16 (must)** A charger with no car connected, or a car that has stopped drawing, gets no share. A car drawing less than offered is counted at its real draw after 2 minutes.
+- **C17 (must)** A paused charger stays paused for at least 5 minutes. How often limits are sent is set out under charger updates.
+- **C18 (must)** Each charger has two overrides. Charge now ignores the plan but still respects the hour budget. Excluded makes the addon leave the charger alone and count its draw as ordinary house load.
+- **C19 (should)** The addon warns when Easee's smart charging or a charge plan is active on a managed charger. It offers to turn smart charging off with `easee.smart_charging`.
+- **C20 (should)** At setup the addon offers to set a safe fallback current with `easee.set_circuit_offline_limit`. The charger uses it when it loses contact.
+
+## Charger updates and loss of contact
+
+The addon sends a limit to a charger only when the value must change, and it uses Easee's time to live so chargers fall to a safe current when contact is lost.
+
+Easee's two dynamic limits behave differently when their time to live runs out. Time to live is given in minutes, and 0 means no expiry.
+
+| Limit | Action | When time to live runs out | Also reset by |
+| --- | --- | --- | --- |
+| Charger dynamic limit | `easee.set_charger_dynamic_limit` | The limit is cleared, so the charger may draw more ([Easee API](https://developer.easee.com/reference/charger_setdynamicchargercurrent)) | Charger reboot, cable unplugged |
+| Circuit dynamic limit | `easee.set_circuit_dynamic_limit` | The circuit falls back to its offline limit ([Easee docs](https://developer.easee.com/docs/load-balancing)) | Charger restart, which sets 40 A on Easee Home |
+
+Only the circuit limit gives a safe result on expiry. Easee recommends pairing its time to live with the offline limit, for the case where the internet connection is lost or the balancing service stops.
+
+- **U1 (must)** A limit is sent only when its whole-ampere value differs from the limit the charger reports. Easee rounds limits down to whole amperes.
+- **U2 (must)** A setting gives the minimum time between updates to one charger. The default is 30 seconds.
+- **U3 (must)** One exception applies. A reduction needed to stay under the hour budget is sent at once.
+- **U4 (must)** After sending, the addon reads back the limit the charger reports. It sends again only when the value is still wrong after 30 seconds, and at most 3 times.
+- **U5 (must)** The charger dynamic limit carries the control and is sent with no time to live. An expired charger limit would be cleared and let the charger draw more.
+- **U6 (must)** The circuit dynamic limit is the safety net and also selects the phases of a switchable charger. The addon sets it for each phase with a time to live, default 15 minutes, and renews it before it runs out.
+- **U7 (must)** The offline limit is set once at setup to the safe current, default the charger's minimum. When the addon stops renewing, the circuit drops to this value by itself.
+- **U8 (must)** Renewing the time to live is the only update sent when no value has changed.
+- **U9 (must)** The addon sends its limits again after a charger restart and when a cable is plugged in, since both reset them.
+- **U10 (must)** The safety net can be turned off. Chargers then keep their last limit when contact is lost.
+- **U11 (should)** The addon shows how many updates it has sent to each charger in the last hour.
+
+## Limits-only mode
+
+In limits-only mode the addon caps a charger's current and does nothing else to it. Another service, such as Tibber, decides when charging starts and stops.
+
+- **O1 (must)** Control mode is a setting per charger: full control, which is the default, or limits only.
+- **O2 (must)** In limits-only mode the addon never sends pause, resume, start or stop to the charger.
+- **O3 (must)** The addon still sets the charger dynamic limit. It still uses the circuit dynamic limit for the safety net and for phase switching.
+- **O4 (must)** While a car is connected but not charging, the charger holds its minimum current as a standing limit. Charging started by the other service then begins low, and the addon raises the limit as headroom allows.
+- **O5 (must)** The addon sees from the status and power entities that charging has started or stopped. A charger that has stopped gets no share of the headroom.
+- **O6 (must)** When even the minimum current is too much for the budget, the addon sets the charger limit to 0 A. This stops charging without a pause command, and comes only after loads and thermostats are shed.
+- **O7 (must)** A 0 A limit stays for at least 5 minutes, like a pause. The limit then returns to the minimum current as soon as there is room for it.
+- **O8 (must)** Not-before time and charge now do not apply to the charger. Deadline status is still worked out, and an at-risk car still moves ahead when limits are shared.
+- **O9 (must)** The addon does not warn about smart charging or charge plans on the charger, and never turns them off.
+- **O10 (must)** No other service may set the dynamic limits on a managed charger. Tibber sets them only with its Pulse load balancing, so that feature stays off.
+- **O11 (should)** When the reported limit keeps differing from the one the addon sent, the addon reports that another service is changing the limit.
+
+## Cars and state of charge
+
+A car linked to a charger gives the addon a battery level and a deadline. From these it works out how much energy is needed and whether the car will be ready in time.
+
+| Setting per car | Values | Default |
+| --- | --- | --- |
+| Battery capacity | kWh | Required |
+| State of charge entity | Any sensor in %, or none | None |
+| Assumed state of charge at plug-in | 0–100 % | 40 % |
+| Target charge | 50–100 % | 80 % |
+| Ready by | Time of day | 07:00 |
+| Charging efficiency | 70–100 % | 90 % |
+
+- **S1 (must)** A car is optional. A charger with no linked car charges whenever there is headroom and has no plan.
+- **S2 (must)** With a state of charge entity, the addon uses its value while it is fresh. Fresh means updated within the last 6 hours.
+- **S3 (must)** Without a fresh value, the addon uses the assumed state of charge. This covers cars that are offline or have no integration.
+- **S4 (must)** The assumed value is an entity. The user or an automation can set it at any time.
+- **S5 (must)** During a session the addon moves the assumed value up as energy is delivered, using the charger's energy reading, the efficiency and the battery capacity.
+- **S6 (must)** A fresh real value always replaces the assumed one.
+- **S7 (must)** An assumed value never ends a session. The car decides when it is full, so a wrong guess cannot leave it undercharged.
+- **S8 (must)** Energy needed is the gap between target and current charge, times capacity, divided by efficiency.
+- **S9 (must)** Every minute the addon compares the energy still needed with what the charger can deliver before the ready-by time. The result is on track, at risk or will miss.
+- **S10 (must)** A car that is at risk moves ahead of cars that are on track, whatever their configured priority. This rule can be turned off.
+- **S11 (must)** The addon shows the estimated finish time for each car and notifies the user once when a car will miss its deadline.
+- **S12 (should)** A car can have a not-before time, so charging waits until evening or night.
+
+## Sheddable loads
+
+Any switch entity can be registered as a load. The addon turns it off when the projected hour use passes the budget, and turns it back on when there is room.
+
+| Setting per load | Values | Default |
+| --- | --- | --- |
+| Switch entity | Any switch | Required |
+| Rated power | W | Required |
+| Power entity | Sensor in W, or none | None |
+| Shed order | 1 is shed first | Order added |
+| Minimum off time | Minutes | 5 |
+| Maximum off time | Minutes | 60 |
+| Minimum on time | Minutes | 15 |
+
+- **L1 (must)** The addon handles any number of loads, including none.
+- **L2 (must)** A load is shed only when it is on. With a power entity, it must also be drawing power, since an idle load frees nothing.
+- **L3 (must)** Loads are shed in shed order and restored in the reverse order.
+- **L4 (must)** A load is restored only when headroom covers its power plus the safety margin, so it does not trip the limit again.
+- **L5 (must)** A load that reaches its maximum off time is turned on and protected for its minimum on time. Chargers are reduced further instead.
+- **L6 (must)** The addon turns on only the loads it turned off itself. A switch the user turned off stays off.
+- **L7 (must)** When the user turns a shed load back on by hand, the addon leaves it alone for the rest of the hour.
+- **L8 (must)** The list of shed loads survives a restart, so nothing is left off by accident.
+- **L9 (must)** An unavailable switch is skipped and reported.
+
+## Thermostats
+
+Any climate entity in heating mode can be registered as a thermostat. The addon lowers its target temperature to free up headroom, and puts the original target back when there is room.
+
+| Setting per thermostat | Values | Default |
+| --- | --- | --- |
+| Climate entity | Any climate entity | Required |
+| Rated power | W | Required |
+| Power entity | Sensor in W, or none | None |
+| Shed order | 1 is turned down first | Order added |
+| Turn down by | 1–10 °C | 3 °C |
+| Lowest room temperature | °C | 16 °C |
+| Maximum time turned down | Minutes | 60 |
+| Minimum time at normal target | Minutes | 15 |
+
+- **T1 (must)** The addon handles any number of thermostats, including none.
+- **T2 (must)** Turning down means lowering the target temperature by the set number of degrees. The addon never switches the thermostat off or changes its mode.
+- **T3 (must)** The addon stores the target it found and restores exactly that value.
+- **T4 (must)** A thermostat is turned down only while it is heating. The addon reads this from the power entity, or from the heating state the climate entity reports.
+- **T5 (must)** Thermostats and sheddable loads share one shed order, so the user ranks both kinds in a single list.
+- **T6 (must)** A thermostat is restored only when headroom covers its rated power plus the safety margin.
+- **T7 (must)** When the room falls below the lowest room temperature, the thermostat is restored and protected for its minimum time at normal target.
+- **T8 (must)** A thermostat that reaches its maximum time turned down is restored in the same way. Chargers are reduced further instead.
+- **T9 (must)** When the user changes the target on a turned-down thermostat, that value stands and the addon leaves the thermostat alone for the rest of the hour.
+- **T10 (must)** Stored targets survive a restart, so no room is left cold by accident.
+- **T11 (must)** A thermostat that is off, unavailable or in a mode other than heating is skipped.
+
+## Control behaviour
+
+Every 10 seconds the addon compares projected hour use with the budget and takes the smallest action that brings it back under.
+
+When projected use is over the budget, it works down this list until the projection fits:
+
+1. Lower the current on chargers whose cars are on track, lowest priority first, down to each minimum. Switchable chargers then drop to 1 phase.
+2. Turn off sheddable loads and turn down thermostats in shed order.
+3. Lower the current on chargers whose cars are at risk, then drop switchable ones to 1 phase.
+4. Pause chargers in full control mode and set limits-only chargers to 0 A, lowest priority first.
+5. Notify the user that nothing more can be reduced, at most once an hour.
+
+When there is headroom, it works down this list:
+
+1. Resume chargers the addon paused and lift its 0 A limits, highest priority first.
+2. Raise the current on chargers whose cars are at risk.
+3. Turn sheddable loads back on and restore thermostats.
+4. Raise the current on the remaining chargers by priority.
+
+- **K1 (must)** Projected hour use is the energy imported so far this hour, plus current import power times the time left.
+- **K2 (must)** House load that the addon does not control is taken as it is. It is the meter power minus the chargers, the registered loads and the thermostats.
+- **K3 (must)** A reduction is sent as soon as a meter value shows the projection over budget, without waiting for the next cycle.
+- **K4 (must)** An increase needs headroom that has stayed positive for 60 seconds. Changes are in whole amperes.
+- **K5 (should)** Charger current is not raised in the last 5 minutes of an hour. This avoids a spike that the next hour must cut at once.
+- **K6 (must)** Safe mode starts when the meter is lost. Chargers drop to a fallback current, default their minimum, and loads and thermostats stay as they are.
+- **K7 (must)** A charger that stops answering is counted as house load at its last known draw until it returns.
+- **K8 (must)** A master switch turns the addon off. Shed loads are turned back on, thermostats are restored and chargers get their maximum current.
+- **K9 (must)** A setting moves load shedding from step 2 to after step 4, for homes that prefer pausing a car to losing a load.
+
+## Configuration and entities
+
+All setup happens in the Home Assistant UI, and every input the addon needs is an entity the user picks.
+
+| Global setting | Values | Default |
+| --- | --- | --- |
+| Import power entity | Sensor in W or kW | Required |
+| Hour import entity | Sensor in kWh, or none | None |
+| Month threshold entity | Sensor in kWh, or none | None |
+| Budget mode | Static or dynamic | Static |
+| Hour budget | kWh | Required |
+| Safety margin | kWh | 0.3 |
+| Tariff steps | List of kWh limits | 2, 5, 10, 15, 20, 25 |
+| Dynamic budget ceiling | kWh, or none | None |
+| Notification target | Notify service, or none | None |
+
+- **E1 (must)** The addon installs as a HACS custom integration and is set up through a config flow. No YAML is needed.
+- **E2 (must)** Chargers, cars, loads and thermostats are added, edited and removed from the integration's page.
+- **E3 (must)** Entity pickers filter by unit and device class, so only sensors that fit are offered.
+- **E4 (must)** Settings a user changes often are entities, so dashboards and automations can set them. These are hour budget, budget mode, charger priority, charge now, target charge, ready by and assumed state of charge.
+
+The addon creates these entities:
+
+- **For the home:** projected hour use, effective hour budget, headroom in kW, current tariff step, the month's three highest daily peaks, status, the last action with its reason, and the master switch.
+- **For each charger:** allocated current and state, which is charging, limited, paused, waiting or done.
+- **For each car:** state of charge in use and whether it is real or assumed, energy needed, estimated finish time and deadline status.
+- **For each load:** whether the addon has shed it.
+- **For each thermostat:** whether the addon has turned it down, and the target it will restore.
+
+## Status card
+
+Headroom includes one dashboard card that shows the state of the control at a glance. The card ships inside the integration, so there is no second component to install.
+
+A mockup shows the card in a limiting hour and in a quiet hour, in light and dark theme: [Headroom status card](https://claude.ai/artifact/WYMmX3pANb1uR1zrs8stEC). The values in it are examples.
+
+A Home Assistant card is a small JavaScript element that receives its settings and the live state, and draws itself ([custom card docs](https://developers.home-assistant.io/docs/frontend/custom-ui/custom-card)). An integration can carry such a card in its own folder and register it at startup, so the user never adds a resource by hand ([community guide](https://community.home-assistant.io/t/developer-guide-embedded-lovelace-card-in-a-home-assistant-integration/974909)).
+
+- **D1 (must)** The card is part of the Headroom integration and registers itself when the integration starts.
+- **D2 (must)** The card reads only entities that Headroom creates. Everything it shows can also be shown with Home Assistant's built-in cards.
+- **D3 (must)** The top of the card shows this hour: energy used so far, projected use and the budget as one bar, with the time left in the hour.
+- **D4 (must)** The card shows the status in one word: normal, limiting, shedding, over budget, safe mode or dry run.
+- **D5 (must)** Each charger has one row: state, current limit, phases in use, the car's charge level, deadline status and expected finish.
+- **D6 (must)** The card lists the loads that are shed and the thermostats that are turned down right now.
+- **D7 (must)** The card shows the last action and its reason, in the same words as the log.
+- **D8 (must)** The card follows the dashboard theme, light and dark, and fits a phone screen.
+- **D9 (should)** The card has the master switch and a charge now button for each charger.
+- **D10 (should)** The card appears in the dashboard's card picker and has a visual editor for its few settings.
+- **D11 (must)** Dashboards kept in YAML cannot be registered to automatically. The user guide gives the one resource line they need.
+- **D12 (should)** The user guide also gives an example dashboard built from built-in cards only, for anyone who prefers that.
+
+## Non-functional requirements
+
+- **N1 (must)** All logic runs inside Home Assistant. The addon has no cloud service of its own.
+- **N2 (must)** A reduction command is sent within 15 seconds of the meter value that showed the projection over budget.
+- **N3 (must)** Hourly totals, month peaks, shed loads, stored thermostat targets, assumed charge levels and overrides survive a restart. Control resumes within one cycle.
+- **N4 (must)** Every action is logged with its reason in plain words. Example: "Garage reduced from 16 A to 10 A: projected 5.3 kWh against a budget of 5.0".
+- **N5 (must)** The control logic is separate from the Home Assistant code, so it can be tested against recorded meter data.
+- **N6 (must)** The addon works with at least 4 chargers, 20 loads and 20 thermostats.
+- **N7 (should)** The UI is available in English and Norwegian.
+- **N8 (must)** A dry-run mode calculates and logs every action but sends nothing to chargers, loads or thermostats.
+- **N9 (must)** The budget window length is an advanced setting, so tests against a real instance can use a window of 2 minutes.
+
+## Out of scope for version 1
+
+Version 1 leaves these out to stay simple:
+
+- Scheduling by spot price.
+- Charging from solar surplus, and any use of export.
+- Protecting the main fuse per phase.
+- Thermostats in cooling or automatic mode.
+- Charger brands other than Easee.
+- Starting, stopping or setting limits in the car itself.
+- Home batteries.
+
+## Open questions
+
+- [ ] Is `time_to_live` in the Easee integration given in minutes, as in Easee's API? One third-party guide treats it as seconds, so this needs a test on a real charger.
+- [ ] Does the circuit fall back to the offline limit when Home Assistant stops but the charger stays online? Test by stopping the addon for longer than the time to live.
+- [ ] Easee notes that a 6 A dynamic circuit current can make a charger switch to 1 phase, and suggests 7 A. Does this affect a charger kept at 6 A on 3 phases?
+- [ ] Which phase mode must a switchable charger have for the phase 3 at 0 A method to work: 3 phase or auto?
+- [ ] Does the car keep charging when the circuit limit moves a session between 1 and 3 phases?
+- [ ] When two chargers share one Easee circuit, the circuit limit switches phases for both. Is that acceptable, and do the per-charger limits still decide the split?
+- [ ] Which amsleser.no values arrive as Home Assistant entities on the installed firmware: hour import, month threshold, month maximum?
+- [ ] Which tariff steps and peak rule does the local grid company use?
+- [ ] Is the default reduction order right: slow down chargers, shed loads and thermostats, then pause chargers?
+- [ ] With no price logic, should a car start charging at plug-in, or wait for a not-before time by default?
+- [ ] In safe mode, should chargers drop to minimum current or pause?
+- [ ] Should the hour budget have a default value, or must the user always enter one?
+- [ ] Is turning a thermostat down by a number of degrees enough, or is a fixed setback temperature also needed?
+- [ ] Should heat pumps be registered as thermostats, given how slowly they react to a lower target?
+
+## Sources
+
+- [amsleser.no wiki: MQTT payload formats](https://wiki.amsleser.no/en/api/mqtt)
+- [easee\_hass: Easee integration for Home Assistant](https://github.com/nordicopen/easee_hass)
+- [Easee developer docs: Load balancing and dynamic current](https://developer.easee.com/docs/load-balancing)
+- [Easee API reference: Set dynamic charger current](https://developer.easee.com/reference/charger_setdynamicchargercurrent)
+- [Home Assistant developer docs: Custom card](https://developers.home-assistant.io/docs/frontend/custom-ui/custom-card)
+- [Home Assistant community: Embedded Lovelace card in an integration](https://community.home-assistant.io/t/developer-guide-embedded-lovelace-card-in-a-home-assistant-integration/974909)
+- [ad-ElectricalManagement README](https://github.com/Pythm/ad-ElectricalManagement)

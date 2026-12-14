@@ -1,0 +1,13 @@
+{
+  "domain": "headroom_probe",
+  "name": "Headroom probe (throwaway)",
+  "after_dependencies": ["easee", "lovelace"],
+  "codeowners": ["@thoj"],
+  "config_flow": true,
+  "dependencies": ["frontend", "http"],
+  "documentation": "https://github.com/thoj/headroom-ha-power-control/tree/main/custom_components/headroom_probe",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "requirements": [],
+  "version": "0.0.1"
+}

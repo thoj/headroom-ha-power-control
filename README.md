@@ -1,2 +1,72 @@
-# headroom-ha-power-control
-Whole home power controller/limiter for Home assistant
+# Headroom
+
+Whole-home power limiter for Home Assistant. Headroom keeps the home's grid import in
+every clock hour under a tariff limit. It throttles Easee chargers, switches off chosen
+loads and turns down thermostats, while still getting each car charged by its deadline.
+
+> **Not ready for use.** Headroom is in early development. The integration installs and
+> loads, but it does nothing yet. Do not rely on it to control anything.
+
+## Status
+
+The work follows [the implementation plan](docs/Implementation.md):
+
+| Step | What | State |
+| --- | --- | --- |
+| −1 | Repository, empty integration, checks | Done |
+| 0 | Probes on a real charger and Home Assistant | Home Assistant probe written, not yet run; charger script not written |
+| 1 | Control core and simulator: one charger under a fixed budget | Done |
+| 2 | Full control logic in simulation | Not started |
+| 3 | Home Assistant layer | Not started |
+| 4 | Home Assistant in Docker | Not started |
+| 5 | Real home and release | Not started |
+
+Specifications: [requirements](docs/requirements.md), [simulation](docs/Simulation.md),
+[testing](docs/Testing.md).
+
+## Layout
+
+```
+custom_components/headroom/   the integration (installed by HACS)
+    core/                     control logic, no Home Assistant imports
+    easee.py                  commands to Easee actions, shared with the simulator
+simulator/                    simulated house, meter, Easee charger and car
+scenarios/                    one YAML file per scenario
+tests/unit/                   level 1
+tests/simulation/             level 2
+tools/traceability.py         lists must requirements that have no test
+tools/probe/                  real-charger probe script (step 0)
+custom_components/headroom_probe/  throwaway Home Assistant probe (step 0), copied in by hand
+```
+
+## Development
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements_dev.txt
+```
+
+```bash
+.venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/mypy
+```
+
+```bash
+.venv/bin/pytest --cov
+```
+
+```bash
+.venv/bin/python -m simulator scenarios/*.yaml
+```
+
+```bash
+.venv/bin/python -m simulator.random_runs --seeds 1000
+```
+
+```bash
+.venv/bin/python tools/traceability.py
+```
+
+A failing scenario or seed writes its timeline as CSV to `sim-output/`.
+
+## Licence
+
+MIT

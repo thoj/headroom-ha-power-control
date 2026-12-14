@@ -1,0 +1,153 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Headroom probe",
+        "description": "Throwaway probe. Pick the meter sensors and one Easee charger. The probe only sends the charger dynamic limit, and only when you change its number entity.",
+        "data": {
+          "power_entity": "Import power",
+          "hour_energy_entity": "Import this hour",
+          "charger_device": "Easee charger"
+        },
+        "data_description": {
+          "power_entity": "Filtered by device class power. The unit must be W or kW.",
+          "hour_energy_entity": "Optional. Lists every sensor in Wh or kWh. Leave empty to integrate power instead.",
+          "charger_device": "Optional. Only devices of the Easee integration are offered."
+        }
+      }
+    },
+    "error": {
+      "bad_power_unit": "The sensor's unit is not W or kW.",
+      "bad_energy_unit": "The sensor's unit is not Wh or kWh.",
+      "not_easee": "This device has no Easee charger identifier."
+    },
+    "abort": {
+      "already_configured": "The probe is already set up."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Probe options",
+        "data": {
+          "time_to_live": "Time to live for the charger limit",
+          "hour_budget_kwh": "Hour budget",
+          "card_mode": "How the test card is registered"
+        },
+        "data_description": {
+          "time_to_live": "0 sends no time to live, as Headroom will (U5).",
+          "hour_budget_kwh": "Only used to compute what a control step would set. Nothing is sent.",
+          "card_mode": "Lovelace resource (storage mode only) or an extra frontend module (works with YAML dashboards too)."
+        }
+      }
+    }
+  },
+  "selector": {
+    "card_mode": {
+      "options": {
+        "resource": "Lovelace resource",
+        "extra_js": "Extra frontend module"
+      }
+    }
+  },
+  "config_subentries": {
+    "charger": {
+      "entry_type": "Charger",
+      "initiate_flow": {
+        "user": "Add charger",
+        "reconfigure": "Change charger"
+      },
+      "step": {
+        "user": {
+          "title": "Add charger",
+          "data": {
+            "name": "Name",
+            "charger_device": "Easee charger"
+          },
+          "data_description": {
+            "charger_device": "Only recorded. The probe never sends limits to subentry chargers."
+          }
+        },
+        "reconfigure": {
+          "title": "Change charger",
+          "data": {
+            "name": "Name",
+            "charger_device": "Easee charger"
+          },
+          "data_description": {
+            "charger_device": "Only recorded. The probe never sends limits to subentry chargers."
+          }
+        }
+      },
+      "abort": {
+        "reconfigure_successful": "Changed. Check the Q5 answer sensor for how it was applied."
+      }
+    },
+    "car": {
+      "entry_type": "Car",
+      "initiate_flow": {
+        "user": "Add car",
+        "reconfigure": "Change car"
+      },
+      "step": {
+        "user": {
+          "title": "Add car",
+          "data": {
+            "name": "Name",
+            "capacity_kwh": "Battery capacity"
+          },
+          "data_description": {
+            "capacity_kwh": "Only recorded."
+          }
+        },
+        "reconfigure": {
+          "title": "Change car",
+          "data": {
+            "name": "Name",
+            "capacity_kwh": "Battery capacity"
+          },
+          "data_description": {
+            "capacity_kwh": "Only recorded."
+          }
+        }
+      },
+      "abort": {
+        "reconfigure_successful": "Changed. Check the Q5 answer sensor for how it was applied."
+      }
+    },
+    "load": {
+      "entry_type": "Load",
+      "initiate_flow": {
+        "user": "Add load",
+        "reconfigure": "Change load"
+      },
+      "step": {
+        "user": {
+          "title": "Add load",
+          "data": {
+            "name": "Name",
+            "entity": "Switch or thermostat",
+            "power_w": "Power when on"
+          },
+          "data_description": {
+            "entity": "Only recorded. The probe never switches it."
+          }
+        },
+        "reconfigure": {
+          "title": "Change load",
+          "data": {
+            "name": "Name",
+            "entity": "Switch or thermostat",
+            "power_w": "Power when on"
+          },
+          "data_description": {
+            "entity": "Only recorded. The probe never switches it."
+          }
+        }
+      },
+      "abort": {
+        "reconfigure_successful": "Changed. Check the Q5 answer sensor for how it was applied."
+      }
+    }
+  }
+}

@@ -1,0 +1,107 @@
+"""List every must requirement that has no test (docs/Testing.md, level 1, "Traceability").
+
+A test proves a requirement by carrying its ID in its name, for example
+``test_B7_three_peaks_on_different_days``. Requirements are read from docs/requirements.md
+(``**B7 (must)**``) and the code rules from docs/Simulation.md (``**R1**``).
+
+The build fails only for requirements in scope for the current implementation step, so
+the list can be enforced as steps land. ``--all`` checks every must requirement.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+MUST = re.compile(r"\*\*([A-Z]\d+) \(must\)\*\*")
+RULE = re.compile(r"^- \*\*(R\d+)\*\*", re.MULTILINE)
+ID = re.compile(r"^[A-Z]\d+$")
+
+# Requirements each implementation step must have tests for (docs/Implementation.md).
+STEP_SCOPE: dict[int, set[str]] = {
+    1: {
+        "B1",
+        "B2",
+        "B3",
+        "K1",
+        "K2",
+        "K3",
+        "K4",
+        "C3",
+        "C5",
+        "C11",
+        "C12",
+        "U1",
+        "U2",
+        "U3",
+        "R1",
+        "R2",
+        "R3",
+        "R4",
+        "R5",
+        "R6",
+        "R7",
+        "N5",
+    },
+}
+
+
+def requirement_ids() -> list[str]:
+    """Every must requirement and code rule, in document order."""
+    requirements = (ROOT / "docs" / "requirements.md").read_text(encoding="utf-8")
+    simulation = (ROOT / "docs" / "Simulation.md").read_text(encoding="utf-8")
+    return MUST.findall(requirements) + RULE.findall(simulation)
+
+
+def tested_ids(tests_dir: Path) -> dict[str, list[str]]:
+    """Requirement ID to the names of the tests that carry it."""
+    found: dict[str, list[str]] = {}
+    for path in sorted(tests_dir.rglob("test_*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name.startswith(
+                "test_"
+            ):
+                for token in node.name.split("_")[1:]:
+                    if ID.match(token):
+                        found.setdefault(token, []).append(node.name)
+    return found
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--step", type=int, default=max(STEP_SCOPE), help="implementation step")
+    parser.add_argument("--all", action="store_true", help="fail on every untested must")
+    parser.add_argument("-v", "--verbose", action="store_true", help="list tests per requirement")
+    args = parser.parse_args(argv)
+
+    ids = requirement_ids()
+    tested = tested_ids(ROOT / "tests")
+    scope = (
+        set(ids)
+        if args.all
+        else set().union(*(s for step, s in STEP_SCOPE.items() if step <= args.step))
+    )
+    missing_in_scope = [i for i in ids if i in scope and i not in tested]
+    missing_later = [i for i in ids if i not in scope and i not in tested]
+
+    covered = [i for i in ids if i in tested]
+    print(f"{len(covered)}/{len(ids)} must requirements have a test.")
+    if args.verbose:
+        for i in covered:
+            print(f"  {i}: {', '.join(tested[i])}")
+    if missing_later:
+        print(f"Not yet in scope ({len(missing_later)}): {' '.join(missing_later)}")
+    if missing_in_scope:
+        print(f"MISSING for step {args.step}: {' '.join(missing_in_scope)}")
+        return 1
+    print(f"Every requirement in scope for step {args.step} has a test.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,121 @@
+"""Records every tick of a run and sums it up as figures (docs/Simulation.md, "Results")."""
+
+from __future__ import annotations
+
+import csv
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+
+from custom_components.headroom.core.model import Command
+
+
+@dataclass(frozen=True)
+class ChargerRow:
+    status: str
+    limit_a: int | None
+    current_a: int
+    power_w: float
+    soc_pct: float | None
+
+
+@dataclass(frozen=True)
+class TickRow:
+    time: datetime
+    house_w: float
+    import_w: float
+    window_kwh: float
+    projected_kwh: float
+    headroom_kwh: float
+    safe_mode: bool
+    chargers: dict[str, ChargerRow]
+    commands: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class SentCommand:
+    """A command and whether it lowered or raised what the charger had."""
+
+    time: datetime
+    command: Command
+    reduction: bool
+    increase: bool
+
+
+@dataclass
+class Figures:
+    """The short set of figures every run ends with, so two versions can be compared."""
+
+    highest_hour_kwh: float = 0.0
+    hours_over_budget: int = 0
+    energy_to_car_kwh: dict[str, float] = field(default_factory=dict)
+    deadlines_met: dict[str, bool] = field(default_factory=dict)
+    updates_per_charger: dict[str, int] = field(default_factory=dict)
+
+
+@dataclass
+class Recorder:
+    rows: list[TickRow] = field(default_factory=list)
+    window_totals: dict[datetime, float] = field(default_factory=dict)
+    sent: list[SentCommand] = field(default_factory=list)
+    energy_to_car_kwh: dict[str, float] = field(default_factory=dict)
+    updates_per_charger: dict[str, int] = field(default_factory=dict)
+
+    def figures(self, budget_kwh: float, deadlines_met: dict[str, bool]) -> Figures:
+        totals = list(self.window_totals.values())
+        return Figures(
+            highest_hour_kwh=max(totals, default=0.0),
+            hours_over_budget=sum(1 for t in totals if t > budget_kwh + 1e-6),
+            energy_to_car_kwh=dict(self.energy_to_car_kwh),
+            deadlines_met=dict(deadlines_met),
+            updates_per_charger=dict(self.updates_per_charger),
+        )
+
+    def write_csv(self, path: Path) -> None:
+        """Write the timeline of a run, one row per tick."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        charger_ids = sorted({cid for row in self.rows for cid in row.chargers})
+        with path.open("w", newline="", encoding="utf-8") as handle:
+            writer = csv.writer(handle)
+            header = [
+                "time",
+                "house_w",
+                "import_w",
+                "window_kwh",
+                "projected_kwh",
+                "headroom_kwh",
+                "safe_mode",
+            ]
+            for cid in charger_ids:
+                header += [
+                    f"{cid}_status",
+                    f"{cid}_limit_a",
+                    f"{cid}_current_a",
+                    f"{cid}_power_w",
+                    f"{cid}_soc_pct",
+                ]
+            writer.writerow([*header, "commands"])
+            for row in self.rows:
+                values: list[object] = [
+                    row.time.isoformat(),
+                    round(row.house_w),
+                    round(row.import_w),
+                    round(row.window_kwh, 4),
+                    round(row.projected_kwh, 4),
+                    round(row.headroom_kwh, 4),
+                    row.safe_mode,
+                ]
+                for cid in charger_ids:
+                    c = row.chargers.get(cid)
+                    values += (
+                        [
+                            c.status,
+                            c.limit_a,
+                            c.current_a,
+                            round(c.power_w),
+                            None if c.soc_pct is None else round(c.soc_pct, 2),
+                        ]
+                        if c
+                        else [None] * 5
+                    )
+                writer.writerow([*values, " | ".join(row.commands)])

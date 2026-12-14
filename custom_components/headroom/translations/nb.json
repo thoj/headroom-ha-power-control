@@ -1,0 +1,13 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Headroom",
+        "description": "Headroom er ikke klar til bruk ennå. Dette lager en tom oppføring som ikke gjør noe."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Headroom er allerede satt opp."
+    }
+  }
+}

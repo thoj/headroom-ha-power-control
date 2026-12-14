@@ -1,0 +1,109 @@
+"""Random runs: a seed gives one random evening and night (docs/Simulation.md).
+
+Run ``python -m simulator.random_runs --seeds 1000`` to check the always-checked rules over
+many seeds. A seed that fails should become a named scenario.
+"""
+
+from __future__ import annotations
+
+import argparse
+import random
+import sys
+import time
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from custom_components.headroom.core.model import PhaseMode
+
+from .runner import RunResult, run_scenario
+from .scenario import DEFAULT_TIMEZONE, CarSpec, ChargerSpec, EventSpec, MeterSpec, Scenario
+
+
+def generate(seed: int) -> Scenario:
+    """A random 16-hour run from 16:00, with random house load, plug-in and charge level."""
+    rng = random.Random(seed)
+    tz = ZoneInfo(DEFAULT_TIMEZONE)
+    day = date(2026, 1, 1) + timedelta(days=rng.randrange(365))
+    start = datetime(day.year, day.month, day.day, 16, 0, tzinfo=tz)
+    end = start + timedelta(hours=16)
+
+    events = []
+    for _ in range(rng.randint(2, 8)):
+        at = start + timedelta(minutes=rng.randrange(16 * 60))
+        events.append(
+            EventSpec(
+                start=at,
+                end=at + timedelta(minutes=rng.randint(5, 60)),
+                house_load_w=rng.uniform(1000, 7000),
+            )
+        )
+
+    chargers = []
+    for index in range(rng.choice([1, 1, 2])):
+        phase_mode = rng.choice([PhaseMode.ONE, PhaseMode.THREE])
+        min_a = rng.choice([6, 6, 6, 8])
+        chargers.append(
+            ChargerSpec(
+                name=f"charger {index + 1}",
+                phase_mode=phase_mode,
+                voltage=rng.choice([230, 400]),
+                min_current_a=min_a,
+                max_current_a=max(min_a, rng.choice([10, 16, 25, 32])),
+                priority=index + 1,
+                hardware_max_a=32,
+                apply_delay_s=rng.uniform(1, 8),
+                car=CarSpec(
+                    capacity_kwh=rng.uniform(40, 100),
+                    charge=rng.uniform(10, 70),
+                    target=rng.uniform(80, 100),
+                    plug_in=start + timedelta(minutes=rng.randrange(7 * 60)),
+                    max_current_a=rng.choice([16, 32]),
+                    phases=rng.choice([1, 3, 3]),
+                ),
+            )
+        )
+
+    return Scenario(
+        name=f"random seed {seed}",
+        start=start,
+        end=end,
+        tz=tz,
+        hour_budget_kwh=rng.choice([4.0, 5.0, 6.0, 8.0, 10.0]),
+        house_base_w=rng.uniform(300, 2500),
+        meter=MeterSpec(
+            interval_s=rng.choice([2.0, 5.0, 10.0]),
+            hour_import=rng.random() < 0.5,
+            clock_offset_s=rng.uniform(-5, 5),
+        ),
+        chargers=tuple(chargers),
+        events=tuple(events),
+    )
+
+
+def run_seed(seed: int, output_dir: Path | None = None) -> RunResult:
+    return run_scenario(generate(seed), output_dir)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--seeds", type=int, default=100, help="number of seeds to run")
+    parser.add_argument("--first", type=int, default=0, help="first seed")
+    parser.add_argument("--output", type=Path, default=Path("sim-output"))
+    args = parser.parse_args(argv)
+
+    began = time.monotonic()
+    failed = []
+    for seed in range(args.first, args.first + args.seeds):
+        result = run_seed(seed, args.output)
+        if not result.ok:
+            failed.append(seed)
+            print(f"seed {seed} failed: {'; '.join(result.failures)}")
+    print(
+        f"{args.seeds - len(failed)}/{args.seeds} seeds passed in {time.monotonic() - began:.1f} s"
+    )
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

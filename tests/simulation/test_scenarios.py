@@ -1,0 +1,76 @@
+"""Level 2: scenario files run against the simulated house (docs/Simulation.md)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from simulator.runner import RunResult, run_scenario
+from simulator.scenario import load_scenario
+
+SCENARIOS = Path(__file__).resolve().parents[2] / "scenarios"
+OUTPUT = Path(__file__).resolve().parents[2] / "sim-output"
+
+
+def _run(name: str) -> RunResult:
+    result = run_scenario(load_scenario(SCENARIOS / f"{name}.yaml"), OUTPUT)
+    assert result.ok, "\n".join([*result.failures, f"timeline: {result.timeline}"])
+    return result
+
+
+@pytest.mark.parametrize("path", sorted(SCENARIOS.glob("*.yaml")), ids=lambda p: p.stem)
+def test_every_scenario_passes(path: Path) -> None:
+    result = run_scenario(load_scenario(path), OUTPUT)
+    assert result.ok, "\n".join([*result.failures, f"timeline: {result.timeline}"])
+
+
+def test_C3_S9_quiet_night_car_ready_under_budget() -> None:
+    result = _run("quiet_night")
+    assert result.figures.deadlines_met == {"garage": True}
+    assert result.figures.hours_over_budget == 0
+
+
+def test_K1_K3_N2_cooking_peak_reduces_within_15_seconds() -> None:
+    result = _run("cooking_peak")
+    first = next(
+        s for s in result.recorder.sent if s.reduction and s.time.hour == 17 and s.time.minute >= 30
+    )
+    assert (first.time - result.scenario.events[0].start).total_seconds() <= 15
+
+
+def test_U1_nothing_changes_sends_nothing() -> None:
+    result = _run("nothing_changes")
+    assert result.figures.updates_per_charger == {"garage": 1}
+
+
+def test_K4_K5_last_minutes_no_increase() -> None:
+    _run("last_minutes")
+
+
+def test_C4_max_limit_actions_never_called_in_any_scenario() -> None:
+    for path in SCENARIOS.glob("*.yaml"):
+        result = run_scenario(load_scenario(path))
+        assert result.ok
+    # The simulated charger raises on the two forbidden actions, which fails the run.
+
+
+def test_N6_runs_with_four_chargers() -> None:
+    from simulator.scenario import scenario_from_dict
+
+    scenario = scenario_from_dict(
+        {
+            "name": "four chargers",
+            "start": "2026-01-15T17:00:00",
+            "duration_hours": 3,
+            "hour_budget_kwh": 15,
+            "chargers": [
+                {"name": f"charger {i}", "car": {"capacity_kwh": 60, "charge": 30}}
+                for i in range(4)
+            ],
+            "events": [{"at": "17:30", "house_load_w": 5000, "for_minutes": 30}],
+            "expect": {"hours_over_budget": 0},
+        }
+    )
+    result = run_scenario(scenario, OUTPUT)
+    assert result.ok, result.failures

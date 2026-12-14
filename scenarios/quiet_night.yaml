@@ -1,0 +1,16 @@
+# A car plugged in at night under a tight budget. It must be ready by 07:00 without any
+# hour going over the budget. Covers C3 and S9 (the deadline itself; S9 status in step 2).
+name: quiet night, one car
+start: "2026-01-15T22:00:00"
+end: "07:30"
+hour_budget_kwh: 5
+house_base_w: 1000
+chargers:
+  - name: garage
+    phase_mode: 3 phase
+    max_current_a: 16
+    car: {capacity_kwh: 60, charge: 40, target: 80, ready_by: "07:00"}
+expect:
+  highest_hour_kwh: 5.0
+  hours_over_budget: 0
+  car_ready: true

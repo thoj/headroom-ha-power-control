@@ -1,0 +1,47 @@
+# Tool configuration only. Headroom ships as a Home Assistant custom integration via HACS,
+# not as a Python package. Dev dependencies are in requirements_dev.txt.
+
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF", "C4", "PTH", "DTZ", "PL", "N"]
+ignore = [
+    "PLR0911", "PLR0912", "PLR0913", "PLR0915", "PLR2004",
+    "PLR0917",
+    "N802",     # test names carry requirement IDs, e.g. test_K1_projected_hour_use
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["PLC0415"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["custom_components", "simulator"]
+
+[tool.mypy]
+python_version = "3.13"
+strict = true
+explicit_package_bases = true
+mypy_path = "."
+files = ["custom_components/headroom/core", "custom_components/headroom/easee.py", "simulator", "tools/traceability.py"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/unit", "tests/simulation"]
+pythonpath = ["."]
+addopts = "-ra"
+
+[tool.coverage.run]
+source = ["custom_components/headroom/core"]
+branch = true
+# Protocol definitions only; their implementations arrive with the Home Assistant layer.
+omit = ["*/core/interfaces.py"]
+
+[tool.coverage.report]
+fail_under = 90
+show_missing = true
+skip_covered = true
+
+[[tool.mypy.overrides]]
+module = ["homeassistant.*"]
+ignore_missing_imports = true

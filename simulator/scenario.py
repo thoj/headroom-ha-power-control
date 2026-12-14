@@ -1,0 +1,172 @@
+"""Scenario files: a house, timed events and what must hold at the end (docs/Simulation.md).
+
+Times written as "HH:MM" mean the first such local time at or after the scenario start.
+Full ISO times are also accepted.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime, time, timedelta
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import yaml
+
+from custom_components.headroom.core.model import PhaseMode
+
+DEFAULT_TIMEZONE = "Europe/Oslo"
+
+
+@dataclass(frozen=True)
+class CarSpec:
+    capacity_kwh: float
+    charge: float
+    target: float = 80.0
+    ready_by: datetime | None = None
+    plug_in: datetime | None = None
+    max_current_a: int = 32
+    phases: int = 3
+    efficiency: float = 0.9
+
+
+@dataclass(frozen=True)
+class ChargerSpec:
+    name: str
+    phase_mode: PhaseMode = PhaseMode.THREE
+    voltage: int = 230
+    min_current_a: int = 6
+    max_current_a: int = 16
+    priority: int = 1
+    hardware_max_a: int = 32
+    apply_delay_s: float = 3.0
+    car: CarSpec | None = None
+
+
+@dataclass(frozen=True)
+class EventSpec:
+    start: datetime
+    end: datetime
+    house_load_w: float
+
+
+@dataclass(frozen=True)
+class MeterSpec:
+    interval_s: float = 2.0
+    hour_import: bool = True
+    clock_offset_s: float = 0.0
+    silent_from: datetime | None = None
+
+
+@dataclass(frozen=True)
+class Scenario:
+    name: str
+    start: datetime
+    end: datetime
+    tz: ZoneInfo
+    hour_budget_kwh: float
+    safety_margin_kwh: float = 0.3
+    window: timedelta = timedelta(hours=1)
+    tick: timedelta = timedelta(seconds=10)
+    house_base_w: float = 1000.0
+    meter: MeterSpec = MeterSpec()
+    chargers: tuple[ChargerSpec, ...] = ()
+    events: tuple[EventSpec, ...] = ()
+    expect: dict[str, Any] = field(default_factory=dict)
+
+
+def resolve_time(value: Any, start: datetime, tz: ZoneInfo) -> datetime:
+    """A time of day ("HH:MM") as the first such moment at or after ``start``, or an ISO time."""
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=tz)
+    text = str(value)
+    if "T" in text or "-" in text:
+        moment = datetime.fromisoformat(text)
+        return moment if moment.tzinfo else moment.replace(tzinfo=tz)
+    clock = time.fromisoformat(text)
+    local_start = start.astimezone(tz)
+    candidate = datetime.combine(local_start.date(), clock, tzinfo=tz)
+    if candidate < local_start:
+        candidate = datetime.combine(local_start.date() + timedelta(days=1), clock, tzinfo=tz)
+    return candidate
+
+
+def _car(data: dict[str, Any], start: datetime, tz: ZoneInfo) -> CarSpec:
+    return CarSpec(
+        capacity_kwh=float(data["capacity_kwh"]),
+        charge=float(data["charge"]),
+        target=float(data.get("target", 80)),
+        ready_by=resolve_time(data["ready_by"], start, tz) if "ready_by" in data else None,
+        plug_in=resolve_time(data["plug_in"], start, tz) if "plug_in" in data else None,
+        max_current_a=int(data.get("max_current_a", 32)),
+        phases=int(data.get("phases", 3)),
+        efficiency=float(data.get("efficiency", 0.9)),
+    )
+
+
+def scenario_from_dict(data: dict[str, Any]) -> Scenario:
+    """Build a scenario from parsed YAML."""
+    tz = ZoneInfo(str(data.get("timezone", DEFAULT_TIMEZONE)))
+    start = resolve_time(data["start"], datetime(2000, 1, 1, tzinfo=tz), tz)
+    if "end" in data:
+        end = resolve_time(data["end"], start, tz)
+    else:
+        end = start + timedelta(hours=float(data.get("duration_hours", 24)))
+
+    chargers = tuple(
+        ChargerSpec(
+            name=str(c["name"]),
+            phase_mode=PhaseMode(c.get("phase_mode", PhaseMode.THREE.value)),
+            voltage=int(c.get("voltage", 230)),
+            min_current_a=int(c.get("min_current_a", 6)),
+            max_current_a=int(c.get("max_current_a", 16)),
+            priority=int(c.get("priority", i + 1)),
+            hardware_max_a=int(c.get("hardware_max_a", 32)),
+            apply_delay_s=float(c.get("apply_delay_s", 3.0)),
+            car=_car(c["car"], start, tz) if c.get("car") else None,
+        )
+        for i, c in enumerate(data.get("chargers", []))
+    )
+    events = []
+    for e in data.get("events", []):
+        event_start = resolve_time(e["at"], start, tz)
+        events.append(
+            EventSpec(
+                start=event_start,
+                end=event_start + timedelta(minutes=float(e["for_minutes"])),
+                house_load_w=float(e["house_load_w"]),
+            )
+        )
+    meter_data = data.get("meter", {})
+    meter = MeterSpec(
+        interval_s=float(meter_data.get("interval_s", 2.0)),
+        hour_import=bool(meter_data.get("hour_import", True)),
+        clock_offset_s=float(meter_data.get("clock_offset_s", 0.0)),
+        silent_from=(
+            resolve_time(meter_data["silent_from"], start, tz)
+            if "silent_from" in meter_data
+            else None
+        ),
+    )
+    return Scenario(
+        name=str(data["name"]),
+        start=start,
+        end=end,
+        tz=tz,
+        hour_budget_kwh=float(data["hour_budget_kwh"]),
+        safety_margin_kwh=float(data.get("safety_margin_kwh", 0.3)),
+        window=timedelta(minutes=float(data.get("window_minutes", 60))),
+        tick=timedelta(seconds=float(data.get("tick_seconds", 10))),
+        house_base_w=float(data.get("house_base_w", 1000)),
+        meter=meter,
+        chargers=chargers,
+        events=tuple(events),
+        expect=dict(data.get("expect", {})),
+    )
+
+
+def load_scenario(path: Path) -> Scenario:
+    """Read one scenario file."""
+    with path.open(encoding="utf-8") as handle:
+        return scenario_from_dict(yaml.safe_load(handle))

@@ -1,0 +1,386 @@
+from __future__ import annotations
+
+import re
+from dataclasses import replace
+from datetime import timedelta
+
+import pytest
+
+from custom_components.headroom.core import (
+    ChargerReading,
+    ChargerStatus,
+    ControlMode,
+    ControlState,
+    PauseCharger,
+    ResumeCharger,
+    SetChargerLimit,
+    step,
+)
+from custom_components.headroom.core.const import MAX_RESENDS
+from custom_components.headroom.core.state import ChargerState
+
+from .helpers import T0, TEN_S, charging, config, garage, readings, run_constant
+
+HALF_HOUR = T0 + timedelta(minutes=30)
+
+
+def _over_budget_step(state: ControlState | None = None):  # type: ignore[no-untyped-def]
+    """Half an hour in, 3 kWh used, 16 kW import: projected 11 kWh against 10 (9.7 usable)."""
+    return step(
+        config(10.0),
+        state or ControlState(),
+        readings(HALF_HOUR, 16_000, {"g": charging(16)}, hour_kwh=3.0),
+    )
+
+
+# ---------------------------------------------------------------- reductions
+
+
+def test_K3_reduction_sent_at_once_when_over_budget() -> None:
+    state = ControlState(
+        chargers={"g": ChargerState(last_sent_a=16, last_sent_at=HALF_HOUR - TEN_S / 2)}
+    )
+    result = _over_budget_step(state)
+    # Allowed 13.4 kW for the rest of the hour, house 9.6 kW: 3.8 kW is 9 A on 3 phases.
+    assert result.commands == (SetChargerLimit("g", 9, result.commands[0].reason, urgent=True),)
+
+
+def test_N4_reason_in_plain_words() -> None:
+    reason = _over_budget_step().commands[0].reason
+    assert re.fullmatch(
+        r"Garage reduced from 16 A to 9 A: projected 11\.0 kWh against a budget of 10\.0", reason
+    )
+
+
+def test_R7_every_command_carries_its_reason() -> None:
+    result = _over_budget_step()
+    assert result.commands
+    assert all(c.reason for c in result.commands)
+    assert result.state.last_reason == result.commands[-1].reason
+
+
+def test_U2_reduction_with_room_waits_for_interval() -> None:
+    # A car drawing less than its limit: lowering the limit is not urgent.
+    state = ControlState(chargers={"g": ChargerState(last_sent_a=16, last_sent_at=T0 - TEN_S)})
+    reading = charging(16, power_w=2000)
+    result = step(config(5.0), state, readings(T0, 3000, {"g": reading}))
+    assert result.status.headroom_kwh > 0
+    assert result.commands == ()
+    later = step(
+        config(5.0), result.state, readings(T0 + timedelta(seconds=20), 3000, {"g": reading})
+    )
+    assert [c.current_a for c in later.commands if isinstance(c, SetChargerLimit)] == [9]
+
+
+def test_C12_charger_paused_when_less_than_minimum_is_available() -> None:
+    # 4.7 kWh usable, 4.5 kW house: 200 W is less than 6 A.
+    result = step(config(5.0), ControlState(), readings(T0, 4500 + 6368, {"g": charging(16)}))
+    assert [type(c) for c in result.commands] == [PauseCharger]
+    assert "Garage paused: 6 A does not fit" in result.commands[0].reason
+    assert result.state.chargers["g"].paused_by_us
+
+
+def test_C12_pause_without_budget_pressure_waits_for_interval() -> None:
+    state = ControlState(chargers={"g": ChargerState(last_sent_a=8, last_sent_at=T0 - TEN_S)})
+    # Car draws nothing, so the projection is fine, but only 2 A fit.
+    result = step(
+        config(5.0),
+        state,
+        readings(T0, 4000, {"g": charging(8, power_w=0, status=ChargerStatus.CONNECTED)}),
+    )
+    assert result.commands == ()
+
+
+# ---------------------------------------------------------------- increases
+
+
+def test_K4_increase_needs_room_for_60_seconds() -> None:
+    _, sent, _ = run_constant(
+        config(10.0), T0, timedelta(minutes=2), 1000 + 8 * 398, {"g": charging(8)}
+    )
+    raises = [(t, c) for t, c in sent if isinstance(c, SetChargerLimit)]
+    assert raises[0][0] == T0 + timedelta(seconds=60)
+    assert raises[0][1].current_a == 16
+    assert raises[0][1].reason.startswith("Garage raised from 8 A to 16 A")
+
+
+def test_K4_increase_goes_to_lowest_target_seen_during_hold() -> None:
+    cfg = config(10.0)
+    state = ControlState()
+    for i in range(7):
+        house = 6000 if i == 3 else 1000  # A short peak in the middle of the hold.
+        now = T0 + TEN_S * i
+        result = step(cfg, state, readings(now, house + 8 * 398, {"g": charging(8)}))
+        state = result.state
+    raises = [c for c in result.commands if isinstance(c, SetChargerLimit)]
+    assert raises
+    assert raises[0].current_a < 16
+
+
+def test_K4_room_must_last_without_a_break() -> None:
+    cfg = config(10.0)
+    state = ControlState()
+    for i in range(6):  # 50 s of room, then none.
+        state = step(cfg, state, readings(T0 + TEN_S * i, 4184, {"g": charging(8)})).state
+    state = step(cfg, state, readings(T0 + TEN_S * 6, 9000, {"g": charging(8)})).state
+    assert state.chargers["g"].raise_since is None
+
+
+def test_K5_no_raise_in_last_five_minutes() -> None:
+    start = T0 + timedelta(minutes=54)
+    _, sent, _ = run_constant(
+        config(10.0), start, timedelta(minutes=7), 1000 + 8 * 398, {"g": charging(8)}, hour_kwh=None
+    )
+    raises = [t for t, c in sent if isinstance(c, SetChargerLimit) and c.current_a > 8]
+    assert raises
+    assert all(t.minute < 55 or t.minute >= 60 or t.hour == 19 for t in raises)
+    in_tail = [t for t in raises if t.hour == 18 and t.minute >= 55]
+    assert in_tail == []
+
+
+def test_K5_raise_waits_for_next_hour() -> None:
+    start = T0 + timedelta(minutes=56)
+    _, sent, _ = run_constant(
+        config(10.0), start, timedelta(minutes=5), 1000 + 8 * 398, {"g": charging(8)}
+    )
+    assert [t for t, _ in sent] == [T0 + timedelta(hours=1)]
+
+
+# ---------------------------------------------------------------- pause and resume
+
+
+def test_C17_paused_charger_stays_paused_five_minutes() -> None:
+    cfg = config(5.0)
+    paused = ControlState(
+        chargers={"g": ChargerState(paused_by_us=True, paused_at=T0, last_sent_at=T0)}
+    )
+    reading = charging(16, power_w=0, status=ChargerStatus.PAUSED)
+    _, sent, _ = run_constant(
+        cfg, T0 + TEN_S, timedelta(minutes=6), 1000, {"g": reading}, state=paused
+    )
+    resumes = [t for t, c in sent if isinstance(c, ResumeCharger)]
+    assert resumes == [T0 + timedelta(minutes=5)]
+
+
+def test_C5_resume_sets_the_limit_first() -> None:
+    cfg = config(5.0)
+    paused = ControlState(
+        chargers={"g": ChargerState(paused_by_us=True, paused_at=T0 - timedelta(minutes=10))}
+    )
+    reading = charging(16, power_w=0, status=ChargerStatus.PAUSED)
+    _, sent, _ = run_constant(cfg, T0, timedelta(minutes=2), 1000, {"g": reading}, state=paused)
+    commands = [c for _, c in sent]
+    assert [type(c) for c in commands] == [SetChargerLimit, ResumeCharger]
+    assert commands[0].current_a == 9  # (4.7 kW - 1 kW house) / 398 W
+    assert "resumed at 9 A" in commands[1].reason
+
+
+def test_C17_no_resume_while_less_than_minimum_fits() -> None:
+    cfg = config(5.0)
+    paused = ControlState(
+        chargers={"g": ChargerState(paused_by_us=True, paused_at=T0 - timedelta(minutes=10))}
+    )
+    reading = charging(16, power_w=0, status=ChargerStatus.PAUSED)
+    _, sent, _ = run_constant(cfg, T0, timedelta(minutes=2), 4500, {"g": reading}, state=paused)
+    assert sent == []
+
+
+def test_C5_resumed_by_someone_else_is_treated_as_running() -> None:
+    state = ControlState(chargers={"g": ChargerState(paused_by_us=True, paused_at=T0)})
+    result = step(config(10.0), state, readings(T0, 5000, {"g": charging(16)}))
+    assert not result.state.chargers["g"].paused_by_us
+
+
+# ---------------------------------------------------------------- shares
+
+
+def test_C13_higher_priority_gets_headroom_first() -> None:
+    cfg = config(10.0, [garage(priority=1), replace(garage(), id="d", name="Drive", priority=2)])
+    # 9.7 kW allowed, 1 kW house: Garage takes 16 A (6.4 kW), Drive gets the rest: 5 A.
+    chargers = {"g": charging(None, power_w=0), "d": charging(None, power_w=0)}
+    result = step(cfg, ControlState(), readings(T0, 1000, chargers))
+    sent = {c.charger_id: c for c in result.commands}
+    assert isinstance(sent["g"], SetChargerLimit)
+    assert sent["g"].current_a == 16
+    assert isinstance(sent["d"], PauseCharger)
+
+
+@pytest.mark.parametrize(
+    "status", [ChargerStatus.DISCONNECTED, ChargerStatus.DONE, ChargerStatus.PAUSED]
+)
+def test_C16_charger_without_a_car_drawing_gets_no_share(status: ChargerStatus) -> None:
+    state = ControlState(
+        chargers={"g": ChargerState(paused_by_us=status is ChargerStatus.DISCONNECTED)}
+    )
+    result = step(
+        config(5.0), state, readings(T0, 9000, {"g": charging(16, power_w=0, status=status)})
+    )
+    assert result.commands == ()
+    assert not result.state.chargers["g"].paused_by_us
+
+
+def test_K7_charger_that_stops_answering_counts_as_house_load() -> None:
+    reading = charging(16, power_w=6368, online=False)
+    result = step(config(10.0), ControlState(), readings(T0, 8000, {"g": reading}))
+    assert result.commands == ()
+    assert result.status.house_w == 8000
+
+
+def test_missing_charger_reading_is_skipped() -> None:
+    result = step(config(10.0), ControlState(), readings(T0, 8000, {}))
+    assert result.commands == ()
+
+
+# ---------------------------------------------------------------- energy this hour
+
+
+def test_M3_hour_import_built_from_power_without_hour_entity() -> None:
+    _, _, result = run_constant(config(10.0), T0, timedelta(minutes=30), 3600, {})
+    assert result.status.energy_kwh == pytest.approx(1.8)
+    assert result.status.projected_kwh == pytest.approx(3.6)
+
+
+def test_M2_meter_hour_import_is_used_when_given() -> None:
+    result = step(config(10.0), ControlState(), readings(HALF_HOUR, 2000, {}, hour_kwh=2.5))
+    assert result.status.energy_kwh == pytest.approx(2.5)
+
+
+def test_M2_hour_import_is_brought_up_to_date_with_power() -> None:
+    result = step(
+        config(10.0),
+        ControlState(),
+        readings(HALF_HOUR, 3600, {}, hour_kwh=2.5, meter_at=HALF_HOUR - TEN_S),
+    )
+    assert result.status.energy_kwh == pytest.approx(2.51)
+
+
+def test_M6_meter_clock_behind_does_not_carry_last_hour_into_the_new_one() -> None:
+    cfg = config(10.0)
+    state, _, _ = run_constant(
+        cfg, T0 + timedelta(minutes=59), timedelta(seconds=50), 3600, {}, hour_kwh=4.5
+    )
+    boundary = T0 + timedelta(hours=1)
+    stale = step(cfg, state, readings(boundary, 3600, {}, hour_kwh=4.6))
+    assert stale.status.energy_kwh < 0.05
+    fresh = step(cfg, stale.state, readings(boundary + TEN_S, 3600, {}, hour_kwh=0.01))
+    assert fresh.status.energy_kwh == pytest.approx(0.01)
+    assert fresh.state.meter_hour_trusted
+
+
+def test_M6_meter_hour_trusted_after_grace_period() -> None:
+    cfg = config(10.0)
+    result = step(cfg, ControlState(), readings(T0 + timedelta(minutes=20), 3600, {}, hour_kwh=1.2))
+    assert result.state.meter_hour_trusted
+
+
+def test_B6_hourly_totals_are_stored_at_rollover() -> None:
+    cfg = config(10.0)
+    state, _, _ = run_constant(cfg, T0, timedelta(minutes=59, seconds=50), 3600, {})
+    result = step(cfg, state, readings(T0 + timedelta(hours=1), 3600, {}))
+    start, total = result.state.hourly_totals[-1]
+    assert start == T0
+    assert total == pytest.approx(3.6)
+    assert result.state.integrated_kwh == pytest.approx(0)
+
+
+def test_B6_hourly_total_prefers_the_meter() -> None:
+    cfg = config(10.0)
+    state, _, _ = run_constant(
+        cfg, T0 + timedelta(minutes=30), timedelta(minutes=29), 3600, {}, hour_kwh=3.3
+    )
+    result = step(cfg, state, readings(T0 + timedelta(hours=1), 3600, {}, hour_kwh=0.0))
+    assert result.state.hourly_totals[-1] == (T0, 3.3)
+
+
+def test_N3_restart_jump_forward_starts_a_fresh_window() -> None:
+    cfg = config(10.0)
+    state, _, _ = run_constant(cfg, T0, timedelta(minutes=10), 3600, {})
+    result = step(cfg, state, readings(T0 + timedelta(hours=5, minutes=5), 3600, {}))
+    # The rest of the old hour is filled in at the last known power, which errs on the
+    # high side; the hours in between are unknown and not stored.
+    assert result.state.hourly_totals == ((T0, pytest.approx(3.6)),)
+    assert result.status.energy_kwh == pytest.approx(0.3)
+
+
+# ---------------------------------------------------------------- safe mode and purity
+
+
+def test_M5_K6_meter_lost_after_60_seconds_drops_charger_to_minimum() -> None:
+    cfg = config(10.0)
+    fresh = step(
+        cfg,
+        ControlState(),
+        readings(T0, 5000, {"g": charging(16)}, meter_at=T0 - timedelta(seconds=60)),
+    )
+    assert not fresh.status.safe_mode
+    lost = step(
+        cfg,
+        ControlState(),
+        readings(T0, 5000, {"g": charging(16)}, meter_at=T0 - timedelta(seconds=61)),
+    )
+    assert lost.status.safe_mode
+    assert lost.commands == (SetChargerLimit("g", 6, lost.commands[0].reason, urgent=True),)
+    assert "meter lost" in lost.commands[0].reason
+
+
+def test_K6_safe_mode_without_any_meter_value() -> None:
+    result = step(config(10.0), ControlState(), readings(T0, None, {"g": charging(6)}))
+    assert result.status.safe_mode
+    assert result.commands == ()
+
+
+def test_K6_safe_mode_leaves_paused_charger_paused() -> None:
+    state = ControlState(chargers={"g": ChargerState(paused_by_us=True, paused_at=T0)})
+    result = step(
+        config(10.0), state, readings(T0, None, {"g": charging(16, 0, ChargerStatus.PAUSED)})
+    )
+    assert result.commands == ()
+
+
+def test_U4_gives_up_after_three_resends() -> None:
+    state = ControlState(
+        chargers={
+            "g": ChargerState(
+                last_sent_a=9, resends=MAX_RESENDS, last_sent_at=HALF_HOUR - timedelta(minutes=1)
+            )
+        }
+    )
+    assert _over_budget_step(state).commands == ()
+
+
+def test_U4_resend_after_readback_wait_is_counted() -> None:
+    state = ControlState(
+        chargers={"g": ChargerState(last_sent_a=9, last_sent_at=HALF_HOUR - timedelta(minutes=1))}
+    )
+    result = _over_budget_step(state)
+    assert result.state.chargers["g"].resends == 1
+
+
+def test_R4_step_does_not_change_the_state_passed_in() -> None:
+    state = ControlState()
+    before = state.to_dict()
+    _over_budget_step(state)
+    assert state.to_dict() == before
+
+
+def test_R6_same_inputs_give_same_commands() -> None:
+    first = _over_budget_step()
+    second = _over_budget_step()
+    assert first.commands == second.commands
+    assert first.state.to_dict() == second.state.to_dict()
+
+
+def test_O1_limits_only_arrives_in_step_two() -> None:
+    with pytest.raises(ValueError, match="step 2"):
+        config(chargers=[garage(control_mode=ControlMode.LIMITS_ONLY)])
+
+
+def test_C1_charger_ids_are_unique() -> None:
+    with pytest.raises(ValueError, match="unique"):
+        config(chargers=[garage(), garage()])
+    with pytest.raises(KeyError):
+        config().charger("missing")
+
+
+def test_unused_reading_type_is_plain_data() -> None:
+    assert ChargerReading(ChargerStatus.CHARGING).power_w == 0.0

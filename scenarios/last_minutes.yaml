@@ -1,0 +1,20 @@
+# Room appears six minutes before the hour ends. The charger is not raised in the last
+# five minutes, so the next hour does not start with a spike. Covers K4 and K5.
+name: last minutes of the hour
+start: "2026-01-15T18:00:00"
+end: "19:30"
+hour_budget_kwh: 5
+house_base_w: 1000
+chargers:
+  - name: garage
+    phase_mode: 3 phase
+    max_current_a: 16
+    car: {capacity_kwh: 75, charge: 20, target: 90}
+events:
+  - at: "18:00"
+    house_load_w: 3000
+    for_minutes: 54
+expect:
+  highest_hour_kwh: 5.0
+  hours_over_budget: 0
+  no_increase_in_last_minutes: 5
