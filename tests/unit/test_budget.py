@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
@@ -119,3 +119,11 @@ def test_allowed_power_spreads_the_rest_of_the_budget() -> None:
 
 def test_energy_of_constant_power() -> None:
     assert energy_kwh(3600, timedelta(minutes=10)) == pytest.approx(0.6)
+
+
+def test_B1_same_instant_in_another_time_zone_gets_its_own_window() -> None:
+    # Equal instants compare equal across time zones, so the cached result must not leak.
+    utc = datetime(2026, 1, 15, 12, 10, tzinfo=UTC)
+    india = utc.astimezone(timezone(timedelta(hours=5, minutes=30)))
+    assert window_start(utc, timedelta(hours=1)) == datetime(2026, 1, 15, 12, 0, tzinfo=UTC)
+    assert window_start(india, timedelta(hours=1)) == datetime(2026, 1, 15, 11, 30, tzinfo=UTC)

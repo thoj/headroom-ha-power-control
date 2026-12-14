@@ -105,7 +105,7 @@ class SimEaseeCharger:
                     math.floor(float(call.data["current_p3"])),
                 )
                 if call.service == SET_CIRCUIT_OFFLINE_LIMIT:
-                    self.circuit.offline_a = currents
+                    self.circuit.set_offline(currents)
                 else:
                     self.circuit.set_dynamic(currents, int(call.data["time_to_live"]), now)
             elif call.data["action_command"] == "pause":

@@ -120,7 +120,7 @@ Only the circuit limit gives a safe result on expiry. Easee recommends pairing i
 - **U3 (must)** One exception applies. A reduction needed to stay under the hour budget is sent at once.
 - **U4 (must)** After sending, the addon reads back the limit the charger reports. It sends again only when the value is still wrong after 30 seconds, and at most 3 times.
 - **U5 (must)** The charger dynamic limit carries the control and is sent with no time to live. An expired charger limit would be cleared and let the charger draw more.
-- **U6 (must)** The circuit dynamic limit is the safety net and also selects the phases of a switchable charger. The addon sets it for each phase with a time to live, default 15 minutes, and renews it before it runs out.
+- **U6 (must)** The circuit dynamic limit is the safety net and also selects the phases of a switchable charger. The addon sets it for each phase with a time to live, default 15 minutes, and renews it before it runs out. It is renewed 5 minutes before it runs out, or after two thirds of a time to live shorter than 15 minutes. While Home Assistant restarts nothing renews it, so a time to live shorter than the restart lets the chargers fall to the offline limit until the addon is back; the addon then sends it again at its first step.
 - **U7 (must)** The offline limit is set once at setup to the safe current, default the charger's minimum. When the addon stops renewing, the circuit drops to this value by itself.
 - **U8 (must)** Renewing the time to live is the only update sent when no value has changed.
 - **U9 (must)** The addon sends its limits again after a charger restart and when a cable is plugged in, since both reset them.

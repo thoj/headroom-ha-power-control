@@ -763,7 +763,8 @@ def _decide(
         _decide_phases(ctx, st, deciding, blocks, available_w, ratings, commands, late)
     for plan in deciding:
         assert plan.claim is not None
-        plan.claim = replace(plan.claim, w_per_a=plan.w_per_a)
+        if plan.claim.w_per_a != plan.w_per_a:
+            plan.claim = replace(plan.claim, w_per_a=plan.w_per_a)
     claims = [p.claim for p in deciding if p.claim is not None]
     shares, kept = share(claims, blocks, available_w, ratings, blocks_first=config.shed_after_pause)
     keep_order = sorted(deciding, key=lambda p: (p.group, p.charger.priority, p.order))

@@ -6,7 +6,6 @@ new one. ``to_dict`` and ``from_dict`` give a JSON-safe form for storage.
 
 from __future__ import annotations
 
-import copy
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -18,6 +17,13 @@ def _dt(value: str | None) -> datetime | None:
 
 def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value is not None else None
+
+
+def _shallow[T](obj: T) -> T:
+    """A shallow copy, as copy.copy makes, at a fraction of its cost (it runs every step)."""
+    clone = object.__new__(type(obj))
+    clone.__dict__.update(obj.__dict__)
+    return clone
 
 
 @dataclass
@@ -229,28 +235,40 @@ class ControlState:
 
     def copy(self) -> ControlState:
         """A copy safe to change without touching this one. Cheap: tuples are shared."""
-        clone = copy.copy(self)  # Faster than dataclasses.replace, which runs every step.
-        clone.chargers = {k: copy.copy(v) for k, v in self.chargers.items()}
-        clone.cars = {k: copy.copy(v) for k, v in self.cars.items()}
-        clone.shed = {k: copy.copy(v) for k, v in self.shed.items()}
-        clone.circuits = {k: copy.copy(v) for k, v in self.circuits.items()}
+        clone = _shallow(self)
+        clone.chargers = {k: _shallow(v) for k, v in self.chargers.items()}
+        clone.cars = {k: _shallow(v) for k, v in self.cars.items()}
+        clone.shed = {k: _shallow(v) for k, v in self.shed.items()}
+        clone.circuits = {k: _shallow(v) for k, v in self.circuits.items()}
         return clone
 
     def circuit(self, circuit_id: str) -> CircuitState:
         """The state for one circuit, created on first use."""
-        return self.circuits.setdefault(circuit_id, CircuitState())
+        found = self.circuits.get(circuit_id)
+        if found is None:  # Not setdefault: that builds a new state on every call.
+            found = self.circuits[circuit_id] = CircuitState()
+        return found
 
     def item(self, item_id: str) -> ShedState:
         """The state for one load or thermostat, created on first use."""
-        return self.shed.setdefault(item_id, ShedState())
+        found = self.shed.get(item_id)
+        if found is None:  # Not setdefault: that builds a new state on every call.
+            found = self.shed[item_id] = ShedState()
+        return found
 
     def car(self, car_id: str) -> CarState:
         """The state for one car, created on first use."""
-        return self.cars.setdefault(car_id, CarState())
+        found = self.cars.get(car_id)
+        if found is None:  # Not setdefault: that builds a new state on every call.
+            found = self.cars[car_id] = CarState()
+        return found
 
     def charger(self, charger_id: str) -> ChargerState:
         """The state for one charger, created on first use."""
-        return self.chargers.setdefault(charger_id, ChargerState())
+        found = self.chargers.get(charger_id)
+        if found is None:  # Not setdefault: that builds a new state on every call.
+            found = self.chargers[charger_id] = ChargerState()
+        return found
 
     def to_dict(self) -> dict[str, Any]:
         return {

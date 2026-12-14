@@ -301,6 +301,7 @@ def _simulate(world: _World, recorder: Recorder) -> None:
     window: datetime | None = None
     window_kwh = 0.0
     result = None
+    lapsed: set[str] = set()  # Circuits whose safety net ran out during a restart.
     for setup in setup_commands(config):  # C7, U7: sent once, at setup.
         charger = world.chargers[setup.charger_id]
         charger.call_service(to_service_call(setup, setup.charger_id), scenario.start)
@@ -317,14 +318,28 @@ def _simulate(world: _World, recorder: Recorder) -> None:
         for charger in world.chargers.values():
             charger.apply_due(now)
         addon_gone = scenario.addon_stops_at is not None and now >= scenario.addon_stops_at
+        # During a Home Assistant restart nothing renews the safety net. If its time to live
+        # is shorter than the restart, it falls to the offline limit, which is its purpose.
+        restarting = (
+            scenario.restart_at is not None
+            and scenario.restart_at
+            <= now
+            <= scenario.restart_at + timedelta(seconds=scenario.restart_gap_s) + tick
+        )
         for circuit in world.circuits.values():
             circuit.update(now)
-            if circuit.expired_at == now and not addon_gone:
+            if circuit.expired_at == now and restarting and config.safety_net:
+                lapsed.add(circuit.id)
+            if circuit.expired_at == now and not addon_gone and not restarting:
                 raise RuleViolationError(  # U6: renewed before it runs out.
                     f"{now}: circuit limit of {circuit.id} ran out while the addon was running"
                 )
         for charger in world.chargers.values():
             charger.update(now)
+        if lapsed and not restarting and not addon_gone:
+            raise RuleViolationError(  # U6: back from a restart, the safety net goes at once.
+                f"{now}: safety net of {sorted(lapsed)} not sent again after the restart"
+            )
         _share_circuits(world)
 
         this_window = window_start(local, config.budget.window)
@@ -399,6 +414,7 @@ def _simulate(world: _World, recorder: Recorder) -> None:
                 )
                 if isinstance(command, SetCircuitLimit):
                     recorder.circuit_sent.append((local, command))
+                    lapsed.discard(command.circuit_id)
                 continue
             if not isinstance(command, SetChargerLimit | PauseCharger | ResumeCharger):
                 _apply_shedding(world, command, now)

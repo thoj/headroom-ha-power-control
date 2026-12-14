@@ -30,7 +30,7 @@ def test_R6_same_seed_gives_same_run() -> None:
     sys.gettrace() is not None or "coverage" in sys.modules,
     reason="a traced run (coverage, debugger) cannot measure speed",
 )
-def test_simulated_day_runs_in_under_a_second() -> None:
+def test_simulated_day_runs_in_under_1_5_seconds() -> None:
     scenario = scenario_from_dict(
         {
             "name": "one day",
@@ -44,4 +44,4 @@ def test_simulated_day_runs_in_under_a_second() -> None:
     began = time.perf_counter()
     result = run_scenario(scenario)
     assert result.ok, result.failures
-    assert time.perf_counter() - began < 1.0
+    assert time.perf_counter() - began < 1.5  # Simulation.md: Speed

@@ -15,7 +15,6 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from functools import lru_cache
 
 from .const import ONE_PHASE_RATIO, PHASE_SEEN_MIN_W, TTL_RENEW_BEFORE
 from .model import (
@@ -53,9 +52,23 @@ def circuit_id_of(charger: ChargerConfig) -> str:
     return charger.circuit_id if charger.circuit_id is not None else LONE_PREFIX + charger.id
 
 
-@lru_cache(maxsize=16)
+_last: tuple[ControlConfig, tuple[Circuit, ...]] | None = None
+
+
 def circuits(config: ControlConfig) -> tuple[Circuit, ...]:
-    """Every circuit with at least one charger, configured ones first."""
+    """Every circuit with at least one charger, configured ones first.
+
+    Kept for the last config seen: it rarely changes, and hashing it costs more than this.
+    """
+    global _last  # noqa: PLW0603 - a cache only; the result depends on config alone.
+    if _last is not None and _last[0] is config:
+        return _last[1]
+    found = _circuits(config)
+    _last = (config, found)
+    return found
+
+
+def _circuits(config: ControlConfig) -> tuple[Circuit, ...]:
     found = [
         Circuit(c.id, c.id, math.floor(c.rated_current_a + 1e-9), config.chargers_on(c.id))
         for c in config.circuits

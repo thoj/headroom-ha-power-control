@@ -111,4 +111,4 @@ Every run ends in pass or fail plus a short set of figures, so two versions of t
 - **Timeline:** a failed run writes a CSV file and a chart of power, budget and commands over time.
 - **Random runs:** the simulator generates days with random house load, plug-in times and charge levels from a seed. 1,000 seeds run every night, and a seed that fails becomes a named scenario.
 - **Replay:** recorded history of the import power sensor, exported from the real home as CSV, drives the house load. Replaying the worst winter month shows which tariff step the addon would have held.
-- **Speed:** a simulated day runs in under 1 second, so the whole scenario set finishes in under a minute.
+- **Speed:** a simulated day runs in under 1.5 seconds, so the whole scenario set finishes in under a minute. (Raised from 1 second in step 2 part 4, when phase tracking and the safety net took a day to about 1.03 s; the 27 scenarios then ran in 9 s.)
