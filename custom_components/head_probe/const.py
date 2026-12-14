@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import Final
 
-DOMAIN: Final = "headroom_probe"
+DOMAIN: Final = "head_probe"
 
 CONF_POWER: Final = "power_entity"
 CONF_HOUR: Final = "hour_energy_entity"

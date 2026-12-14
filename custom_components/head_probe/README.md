@@ -1,7 +1,8 @@
 # Home Assistant probe (throwaway)
 
-This is a throwaway integration with the domain `headroom_probe`. You copy it by hand into
-`config/custom_components/` on the real home. It answers the eight Home Assistant questions in
+This is a throwaway integration with the domain `head_probe`. HACS installs it from this
+repository: HACS takes the first folder in `custom_components/`, and `head_probe` sorts before
+`headroom`. It answers the eight Home Assistant questions in
 [step 0 of the implementation plan](../../docs/Implementation.md). None of its code is kept. Only
 the results table at the bottom is kept, and it goes into the Requirements tab.
 
@@ -32,14 +33,17 @@ The level 5 rules in [Testing.md](../../docs/Testing.md) apply.
 
 ## Install
 
-1. Copy `custom_components/headroom_probe/` from this repository to `config/custom_components/headroom_probe/`.
+1. In HACS, open the menu > **Custom repositories**, add
+   `https://github.com/thoj/headroom-ha-power-control` as type **Integration**, then open it and
+   choose **Download**. Or copy `custom_components/head_probe/` from this repository to
+   `config/custom_components/head_probe/` by hand.
 2. Turn on info logging for the probe in `configuration.yaml`, or use **Enable debug logging**
    on the integration page after setup:
 
    ```yaml
    logger:
      logs:
-       custom_components.headroom_probe: info
+       custom_components.head_probe: info
    ```
 
 3. Restart Home Assistant.
@@ -72,7 +76,7 @@ The level 5 rules in [Testing.md](../../docs/Testing.md) apply.
   Home Assistant itself removes the entities and devices of a deleted subentry. Option changes
   and subentry reconfigures reload the entry. A plain `OptionsFlow` is used, because
   `OptionsFlowWithReload` cannot be combined with update listeners.
-- **Stored state:** `helpers.storage.Store` with the key `headroom_probe.<entry_id>`. It writes
+- **Stored state:** `helpers.storage.Store` with the key `head_probe.<entry_id>`. It writes
   30 s after a change with `async_delay_save`, which also writes when Home Assistant stops. It
   also writes directly on unload.
 - **Control-like step:** `async_track_time_interval` every 10 s, plus
@@ -81,14 +85,14 @@ The level 5 rules in [Testing.md](../../docs/Testing.md) apply.
   In Lovelace storage mode, an item is created in `hass.data[LOVELACE_DATA].resources`. In
   YAML mode only the resource line is logged. The other way to load the card is
   `frontend.add_extra_js_url`, which also works with YAML dashboards. The card pushes itself
-  to `window.customCards` and fires `headroom_probe_card_loaded` over the websocket
+  to `window.customCards` and fires `head_probe_card_loaded` over the websocket
   (`fire_event`, which needs an admin user).
 - **YAML resource line**, under `lovelace:` with `resource_mode: yaml` (since 2026.2, `mode: yaml`
   is deprecated):
 
   ```yaml
   resources:
-    - url: /headroom_probe/headroom-probe-card.js?v=0.0.1
+    - url: /head_probe/headroom-probe-card.js?v=0.0.1
       type: module
   ```
 

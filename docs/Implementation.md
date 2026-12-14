@@ -155,7 +155,7 @@ tests/simulation/    level 2
 tests/homeassistant/ level 3
 tests/docker/        level 4, with the stand-in Easee integration
 tools/probe/         real-charger probe script, level 5
-probe/               throwaway Home Assistant probe, domain headroom_probe
+custom_components/head_probe/  throwaway Home Assistant probe, installed by HACS during step 0
 ```
 
 ## Open points

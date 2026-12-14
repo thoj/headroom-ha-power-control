@@ -7,7 +7,7 @@ class HeadroomProbeCard extends HTMLElement {
     this.innerHTML = `<ha-card header="Headroom probe"><div class="card-content">${s ? `${s.state} ${s.attributes.unit_of_measurement || ""}` : `${id} not found`}</div></ha-card>`;
     if (!this._told) {
       this._told = true;
-      hass.callWS({ type: "fire_event", event_type: "headroom_probe_card_loaded", event_data: { entity: id, agent: navigator.userAgent.slice(0, 120) } }).catch(() => {});
+      hass.callWS({ type: "fire_event", event_type: "head_probe_card_loaded", event_data: { entity: id, agent: navigator.userAgent.slice(0, 120) } }).catch(() => {});
     }
   }
   getCardSize() { return 1; }

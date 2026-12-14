@@ -1,8 +1,9 @@
 """Throwaway Home Assistant probe for Headroom (step 0 in docs/Implementation.md).
 
-Installed by hand on the real home, never through HACS. Its code is not kept; only the
+Installed on the real home through HACS or by hand. Its code is not kept; only the
 answers to the eight Home Assistant questions in docs/Implementation.md, step 0, are.
-It uses its own domain, headroom_probe, so it never collides with Headroom.
+It uses its own domain, head_probe, so it never collides with Headroom. The name sorts
+before "headroom", so HACS installs this integration from the repository while it exists.
 """
 
 from __future__ import annotations

@@ -7,6 +7,12 @@ loads and turns down thermostats, while still getting each car charged by its de
 > **Not ready for use.** Headroom is in early development. The integration installs and
 > loads, but it does nothing yet. Do not rely on it to control anything.
 
+> **HACS installs the probe for now.** HACS manages only the first folder in
+> `custom_components/`, and `head_probe` sorts before `headroom`. While step 0 runs, adding this
+> repository to HACS installs the throwaway probe (see its
+> [README](custom_components/head_probe/README.md)). Deleting `custom_components/head_probe/`
+> after step 0 makes HACS install Headroom again.
+
 ## Status
 
 The work follows [the implementation plan](docs/Implementation.md):
@@ -36,7 +42,7 @@ tests/unit/                   level 1
 tests/simulation/             level 2
 tools/traceability.py         lists must requirements that have no test
 tools/probe/                  real-charger probe script (step 0)
-custom_components/headroom_probe/  throwaway Home Assistant probe (step 0), copied in by hand
+custom_components/head_probe/  throwaway Home Assistant probe (step 0)
 ```
 
 ## Development
