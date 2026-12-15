@@ -124,3 +124,27 @@ def test_K9_loads_are_kept_before_any_charger_minimum() -> None:
     )
     assert amps == {"a": 0}
     assert kept == {"water"}
+
+
+def test_C22_a_full_circuit_goes_to_the_charger_that_makes_the_most_power() -> None:
+    """The real home, 2026-12-15: a 1 phase and a 3 phase car on a 20 A circuit with plenty of
+    headroom got 14 A and 6 A (7.3 kW). The 3 phase one first gives about 11 kW."""
+    claims = [
+        claim("hoyre", circuit_id="c", w_per_a=W1, max_a=20),
+        claim("venstre", order=1, circuit_id="c", max_a=20),
+    ]
+    assert allocate(claims, 40_000, {"c": 20.0}) == {"hoyre": 6, "venstre": 14}
+
+
+def test_C22_when_the_power_runs_out_first_the_split_stays_even() -> None:
+    claims = [
+        claim("hoyre", circuit_id="c", w_per_a=W1, max_a=20),
+        claim("venstre", order=1, circuit_id="c", max_a=20),
+    ]
+    shares = allocate(claims, 5000, {"c": 20.0})
+    assert abs(shares["hoyre"] * W1 - shares["venstre"] * W3) <= W3
+
+
+def test_C22_alike_chargers_on_a_full_circuit_still_split_evenly() -> None:
+    claims = [claim("a", circuit_id="c", max_a=20), claim("b", order=1, circuit_id="c", max_a=20)]
+    assert allocate(claims, 40_000, {"c": 20.0}) == {"a": 10, "b": 10}

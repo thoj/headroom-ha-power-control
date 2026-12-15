@@ -107,6 +107,8 @@ Each charger has its own settings, and the chargers share the available headroom
 - **C19 (should)** The addon warns when Easee's smart charging or a charge plan is active on a managed charger. It offers to turn smart charging off with `easee.smart_charging`.
 - **C20 (should)** At setup the addon offers to set a safe fallback current with `easee.set_circuit_offline_limit`. The charger uses it when it loses contact.
 - **C21 (must)** Chargers on one Easee circuit together get no more than the circuit's rated current, since Easee clamps them to it and the rest of the headroom would go unused.
+- **C22 (must)** When the chargers' shared circuit (C21), not the headroom, is what runs out, its current goes first to the chargers that get the most power from each ampere: a 3 phase charger before a 1 phase one. Chargers alike in that still split evenly.
+  - On the real home, 2026-12-15, a 1 phase car got 14 A and a 3 phase car 6 A of their 20 A circuit, 7.3 kW in all, while 57 kW of headroom was left; 6 A and 14 A would have given about 11 kW. Easee caps the two at 20 A together either way (probe 0.0.6).
 
 ## Charger types
 
@@ -136,6 +138,7 @@ Only the circuit limit gives a safe result on expiry. Easee recommends pairing i
 - **U5 (must)** The charger dynamic limit carries the control and is sent with no time to live. An expired charger limit would be cleared and let the charger draw more.
 - **U6 (must)** The circuit dynamic limit is the safety net and also selects the phases of a switchable charger. The addon sets it for each phase with a time to live, default 15 minutes, and renews it before it runs out. It is renewed 5 minutes before it runs out, or after two thirds of a time to live shorter than 15 minutes. While Home Assistant restarts nothing renews it, so a time to live shorter than the restart lets the chargers fall to the offline limit until the addon is back; the addon then sends it again at its first step.
 - **U7 (must)** The offline limit is set once at setup to the safe current, default the charger's minimum. When the addon stops renewing, the circuit drops to this value by itself.
+  - easee_hass 2026.11.0 cannot set it: its `set_circuit_offline_limit` handler calls `check_charger_current` without the `time_to_live` argument that function requires, so the action fails with a TypeError whatever data is sent (found on the real home and in easee_hass's source, 2026-12-15; also on its master branch). Until easee_hass is fixed the circuit keeps the offline limit it already has, which can be set in the Easee app.
 - **U8 (must)** Renewing the time to live is the only update sent when no value has changed.
 - **U9 (must)** The addon sends its limits again after a charger restart and when a cable is plugged in, since both reset them.
 - **U10 (must)** The safety net can be turned off. Chargers then keep their last limit when contact is lost. A switchable circuit still gets its phases from the circuit limit, sent with no time to live.

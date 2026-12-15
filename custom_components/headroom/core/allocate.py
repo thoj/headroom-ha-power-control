@@ -10,7 +10,10 @@ in which things are kept when power runs short:
 
 With K9 the loads and thermostats come before step 1 instead. Chargers of equal rank split
 their extra current so their power stays as even as whole amperes allow (C15), and no
-circuit gets more than its rating (C21). Loads and thermostats are all or nothing, and are
+circuit gets more than its rating (C21). When a circuit's rating, not the power, is what
+runs out, its amperes go first to the charger that turns them into the most power (C22):
+on the real home a 1 phase car got 14 A and a 3 phase one 6 A of their 20 A circuit, 7.3 kW
+where 11 kW fitted the budget (2026-12-15). Loads and thermostats are all or nothing, and are
 kept strictly in order: once one does not fit, every one shed before it goes too.
 """
 
@@ -99,6 +102,16 @@ def share(
             kept_blocks.add(block.id)
             spare -= block.power_w
 
+    def circuit_bound(open_: list[Claim]) -> list[Claim]:
+        """C22: the members on a circuit whose rating runs out before the power does."""
+        bound: list[Claim] = []
+        for circuit_id in {c.circuit_id for c in open_ if c.circuit_id is not None}:
+            on_it = [c for c in open_ if c.circuit_id == circuit_id]
+            room_a = circuit_ratings[circuit_id] - used_on.get(circuit_id, 0.0)
+            if room_a * max(c.w_per_a for c in on_it) <= spare + _EPS:
+                bound += on_it
+        return bound
+
     def extras(tiers: list[list[Claim]]) -> None:
         for tier in tiers:  # C13: best rank first.
             members = [c for c in tier if amps[c.id] > 0]
@@ -106,6 +119,10 @@ def share(
                 open_ = [c for c in members if amps[c.id] < c.max_a and fits(c, 1)]
                 if not open_:
                     break
+                if bound := circuit_bound(open_):
+                    # C22: the most power from the circuit's amperes, evenly among equals.
+                    best = max(c.w_per_a for c in bound)
+                    open_ = [c for c in bound if c.w_per_a >= best - _EPS]
                 # C15: the member with the least power gets the next ampere.
                 give(min(open_, key=lambda c: (amps[c.id] * c.w_per_a, c.order)), 1)
 
