@@ -154,6 +154,19 @@ everything up through the API, and removes them again in about two minutes.
 
 CI runs all of this on every push, and level 4 against the beta every night.
 
+### Releases
+
+HACS shows a GitHub release's version and offers each new release as an update; without
+releases it shows commit hashes. To publish one:
+
+1. Raise `version` in `custom_components/headroom/manifest.json` and commit it.
+2. Check that CI passed on that commit.
+3. Push an annotated tag with the release notes as its message:
+   `git tag -a v0.2.0 -F notes.md && git push origin v0.2.0`.
+
+The release workflow checks that the tag matches the manifest and publishes the release with
+the tag's message as its notes.
+
 ## Licence
 
 [MIT](LICENSE)

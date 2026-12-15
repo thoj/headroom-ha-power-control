@@ -118,6 +118,7 @@ The addon goes onto the real home in small steps, and control is switched on onl
 - [ ] Run a charger in limits-only mode with Tibber for a few days.
 - [ ] Run the charger probes again on the release version, and correct the simulated charger where they differ.
 - [x] Write the user guide: setup, settings and what to do when something goes wrong ([user guide](user-guide.md); the real-home checklist is [real-home.md](real-home.md), with `tools/dryrun_report.py` for the dry-run week).
+- [x] Publish releases through HACS: pushing a version tag publishes a GitHub release (`.github/workflows/release.yml`, README "Releases"). 0.2.0 was the first, 2026-12-15.
 - [ ] Publish version 1.
 
 **Added 2026-12-15:** charger types (G1 to G5). The core plans with what a charger can do (`ChargerTraits`: how it stops, what a resume leaves, whether it has circuit limits and a phase mode setting), and each type in `chargers/` reads and controls its chargers. A new type is a module pair there and a line in each registry; the control logic does not change. The simulator has a generic charger (`simulator/generic.py`) and three scenarios for it, and level 4 sets one up from helpers.
