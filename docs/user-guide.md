@@ -23,9 +23,12 @@ charged by its deadline. Everything is set up in the Home Assistant UI; no YAML 
 
 ## Install
 
-Copy `custom_components/headroom/` into your Home Assistant `config/custom_components/` and
-restart. (While the throwaway probe is still in this repository, HACS installs the probe, not
-Headroom.)
+1. In HACS, open the **⋮** menu, choose **Custom repositories**, and add
+   `https://github.com/thoj/headroom-ha-power-control` as an **Integration**.
+2. Find **Headroom** in HACS, download it, and restart Home Assistant.
+
+Without HACS, copy `custom_components/headroom/` into your Home Assistant
+`config/custom_components/` and restart.
 
 ## Set up
 
