@@ -21,6 +21,12 @@ METER_START_GRACE = timedelta(seconds=120)
 
 METER_FRESH_TOLERANCE_KWH = 0.05
 
+# A counter that steps back later than this into a window has not reset: it is a glitch,
+# and the higher value it had stands. On 2026-12-15 the real home's reader dropped out at
+# 22:51 and its hour counter went from 7.91 to 7.88 kWh; taken as a reset, the 7.91 was
+# counted twice, the hour showed 16 kWh against 10 and both chargers were paused.
+METER_RESET_WINDOW = timedelta(minutes=5)
+
 
 # A gap between steps longer than this across a window boundary counts as a fresh start.
 CONTINUOUS_GAP = timedelta(minutes=5)
@@ -119,9 +125,12 @@ def energy_so_far(
             st.meter_hour_offset_kwh = 0.0
             st.meter_hour_trusted = True
     elif st.last_meter_hour_kwh is not None and value < st.last_meter_hour_kwh:
-        # The counter reset after it was trusted, for example when the controller started
-        # in the first seconds of a window. What it counted before the reset stays counted.
-        st.meter_hour_offset_kwh += st.last_meter_hour_kwh
+        if meter.updated_at - start <= METER_RESET_WINDOW:
+            # The counter reset after it was trusted, for example when the controller started
+            # in the first seconds of a window. What it counted before the reset stays counted.
+            st.meter_hour_offset_kwh += st.last_meter_hour_kwh
+        else:
+            value = st.last_meter_hour_kwh  # A glitch, not a reset: the higher value stands.
     st.last_meter_hour_kwh = value
 
     if not st.meter_hour_trusted:

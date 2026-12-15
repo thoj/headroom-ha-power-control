@@ -388,6 +388,20 @@ def test_M6_reset_after_trusting_keeps_what_was_counted() -> None:
     assert result.status.energy_kwh == pytest.approx(0.09)
 
 
+def test_M6_a_counter_stepping_back_mid_hour_is_a_glitch_not_a_reset() -> None:
+    """The real home, 2026-12-15 at 22:51: the reader dropped out and its hour counter went
+    from 7.91 to 7.88 kWh, then 8.00. Taken as a reset, the hour showed 15.9 kWh."""
+    cfg = config(10.0)
+    start = T0 + timedelta(minutes=51)
+    state = ControlState()
+    for i, value in enumerate([7.85, 7.88, 7.91, 7.88, 8.0]):
+        result = step(cfg, state, readings(start + TEN_S * i, 3600, {}, hour_kwh=value))
+        state = result.state
+        assert result.status.energy_kwh < 8.1
+    assert state.meter_hour_offset_kwh == 0.0
+    assert result.status.energy_kwh == pytest.approx(8.0)
+
+
 def test_M6_meter_hour_trusted_after_grace_period() -> None:
     cfg = config(10.0)
     result = step(cfg, ControlState(), readings(T0 + timedelta(minutes=20), 3600, {}, hour_kwh=1.2))
