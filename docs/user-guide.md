@@ -10,7 +10,7 @@ charged by its deadline. Everything is set up in the Home Assistant UI; no YAML 
 
 ## What you need
 
-- Home Assistant 2026.2 or later.
+- Home Assistant 2026.10 or later.
 - An AMS meter reader (amsleser.no type) with an import power entity in W or kW. An hour
   import entity in kWh helps but is optional; without it Headroom adds up the power itself.
 - The [Easee integration](https://github.com/nordicopen/easee_hass) with your chargers.

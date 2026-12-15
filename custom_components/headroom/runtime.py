@@ -79,6 +79,7 @@ class HeadroomRuntime:
             for i in self.items
             if i.type == SUBENTRY_CHARGER
         }
+        self.home_device_id = ""  # Set when the entities are added.
         self.circuits: dict[str, tuple[str, float]] = {}  # charger id -> circuit id, rating
         # E4: values set through the setting entities, by item id ("" for the home): key ->
         # [value, the setup's value when it was set]. A later change in the setup wins.
@@ -198,7 +199,9 @@ class HeadroomRuntime:
         car_id = next((c.car_id for c in self.config.chargers if c.id == charger_id), None)
         if car_id is None:
             return None
-        device = dr.async_get(self.hass).async_get_device(identifiers={(DOMAIN, car_id)})
+        device = dr.async_get(self.hass).async_get_device_by_identifier(
+            (DOMAIN, car_id), self.entry.entry_id
+        )
         return None if device is None else device.id
 
     def limit_changes(self, charger_id: str, kept: int = 5) -> list[dict[str, Any]]:

@@ -28,9 +28,9 @@ ROLES: Final = (
 )
 
 
-def charger_id_of(device: dr.DeviceEntry | None) -> str | None:
+def charger_id_of(device: dr.AnyDeviceEntry | None) -> str | None:
     """The Easee serial (EH123456) from the device's identifiers."""
-    if device is None:
+    if not isinstance(device, dr.DeviceEntry):  # None, or a child device: no charger.
         return None
     for domain, ident in device.identifiers:
         if domain == EASEE_DOMAIN:

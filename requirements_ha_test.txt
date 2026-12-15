@@ -1,5 +1,6 @@
 # Level 3: Headroom inside an in-memory Home Assistant. Kept apart from requirements_dev.txt
-# because it pins pytest and loads plugins into every test. 0.13.316 brings Home Assistant
-# 2026.2.3, the last release on Python 3.13.
-pytest-homeassistant-custom-component==0.13.316
+# because it pins pytest and loads plugins into every test. 0.13.375 brings Home Assistant
+# 2026.10.4, the oldest release Headroom supports, on Python 3.14. It turns calls Home
+# Assistant has deprecated into errors.
+pytest-homeassistant-custom-component==0.13.375
 pyyaml

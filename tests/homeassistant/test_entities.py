@@ -304,7 +304,9 @@ async def test_O12_D5_the_charger_state_carries_its_car_and_the_latest_changes_b
     charger = next(s.subentry_id for s in entry.subentries.values() if s.subentry_type == "charger")
     car = next(s.subentry_id for s in entry.subentries.values() if s.subentry_type == "car")
     state_id = _entity(hass, entry, "sensor", charger, "charger_state")
-    car_device = dr.async_get(hass).async_get_device(identifiers={("headroom", car)})
+    car_device = dr.async_get(hass).async_get_device_by_identifier(
+        ("headroom", car), entry.entry_id
+    )
     assert car_device is not None
     attributes = hass.states.get(state_id).attributes  # type: ignore[union-attr]
     assert attributes["car_device_id"] == car_device.id
@@ -326,12 +328,17 @@ async def test_E4_each_item_device_hangs_under_the_home_device(
 ) -> None:
     entry = await _home(hass, meter, freezer)
     registry = dr.async_get(hass)
-    home = registry.async_get_device(identifiers={("headroom", entry.entry_id)})
+    home = registry.async_get_device_by_identifier(("headroom", entry.entry_id), entry.entry_id)
     assert home is not None
     for sub in entry.subentries.values():
-        device = registry.async_get_device(identifiers={("headroom", sub.subentry_id)})
+        device = registry.async_get_device_by_identifier(
+            ("headroom", sub.subentry_id), entry.entry_id
+        )
         assert device is not None and device.via_device_id == home.id
-        assert sub.subentry_id in device.config_entries_subentries[entry.entry_id]
+        assert (device.config_entry_id, device.config_subentry_id) == (
+            entry.entry_id,
+            sub.subentry_id,
+        )
 
 
 async def test_D4_over_budget_once_nothing_more_can_be_reduced_and_safe_mode(

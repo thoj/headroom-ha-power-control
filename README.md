@@ -78,11 +78,12 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements_dev.txt
 
 A failing scenario or seed writes its timeline as CSV to `sim-output/`.
 
-The Home Assistant tests need their own environment, on Python 3.13 (Home Assistant 2026.2 is
-the last release that runs on it):
+The Home Assistant tests need their own environment, on Python 3.14 with Home Assistant 2026.10,
+the oldest release Headroom supports. With [uv](https://docs.astral.sh/uv/), which can also
+fetch Python 3.14:
 
 ```bash
-python3.13 -m venv .venv-ha && .venv-ha/bin/pip install -r requirements_ha_test.txt mypy
+uv venv -p 3.14 .venv-ha && uv pip install -p .venv-ha/bin/python -r requirements_ha_test.txt mypy
 ```
 
 ```bash

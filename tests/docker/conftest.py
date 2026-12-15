@@ -22,6 +22,7 @@ from .meter import POWER_ENTITY, AmsReader
 
 SERIAL = "EH000001"
 CHARGER = "Garage"
+CAR = "Test car"
 WINDOW_MIN = 2
 TTL_MINUTE_S = WINDOW_MIN * 60 / 60  # N9: a minute of time to live lasts window / 60.
 BUDGET_KWH = 0.5  # Per 2 minute window: 15 kW on average.
@@ -68,16 +69,24 @@ def settings(**extra: Any) -> dict[str, Any]:
 
 
 def setup_headroom(ha: Instance) -> str:
-    """Headroom through its flows, as a person would: settings, the window, the charger."""
+    """Headroom through its flows, as a person would: settings, the window, a car, the charger.
+
+    The car is linked to the charger so the card's car link runs too: its device lookup was a
+    deprecated call that only the real home showed.
+    """
     result = ha.flow("headroom", settings())
     assert result["type"] == "create_entry", result
     entry_id = result["result"]["entry_id"]
     ha.options_flow(entry_id, settings(advanced={"window_minutes": WINDOW_MIN}))
     wait_for(lambda: ha.entries("headroom")[0]["state"] == "loaded", 30, "Headroom to reload")
+    result = ha.subentry_flow(entry_id, "car", {"name": CAR, "capacity_kwh": 60})
+    assert result["type"] == "create_entry", result
+    wait_for(lambda: ha.entries("headroom")[0]["state"] == "loaded", 30, "Headroom to reload")
     device_id = template(ha, "{{ device_id('sensor.garage_status') }}")
-    result = ha.subentry_flow(
-        entry_id,
-        "charger",
+    form = ha.subentry_flow(entry_id, "charger")  # Its first form lists the cars.
+    car_id = _option(form, "car", CAR)
+    result = ha.subentry_steps(
+        form,
         {
             "name": CHARGER,
             "device_id": device_id,
@@ -86,7 +95,7 @@ def setup_headroom(ha: Instance) -> str:
             "min_current_a": 6,
             "max_current_a": 16,
             "priority": 1,
-            "car": "none",
+            "car": car_id,
             "control_mode": "full",
         },
         {"status_entity": "sensor.garage_status", "power_entity": "sensor.garage_power"},
@@ -94,6 +103,13 @@ def setup_headroom(ha: Instance) -> str:
     assert result["type"] == "create_entry", result
     wait_for(lambda: ha.entries("headroom")[0]["state"] == "loaded", 30, "Headroom to reload")
     return entry_id
+
+
+def _option(form: dict[str, Any], field: str, label: str) -> str:
+    """The value of the select option shown as ``label`` in a form's field."""
+    (schema,) = (f for f in form["data_schema"] if f["name"] == field)
+    options = schema["selector"]["select"]["options"]
+    return str(next(o["value"] for o in options if o["label"] == label))
 
 
 def template(ha: Instance, text: str) -> str:

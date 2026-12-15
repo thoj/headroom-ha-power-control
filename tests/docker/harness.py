@@ -216,6 +216,10 @@ class Instance:
         )
         return self._steps("/api/config/config_entries/subentries/flow", result, steps)
 
+    def subentry_steps(self, form: dict[str, Any], *steps: dict[str, Any]) -> Any:
+        """Go on with a subentry flow from a form ``subentry_flow`` returned."""
+        return self._steps("/api/config/config_entries/subentries/flow", form, steps)
+
     def _steps(self, path: str, result: dict[str, Any], steps: tuple[dict[str, Any], ...]) -> Any:
         for user_input in steps:
             if result.get("type") != "form":

@@ -67,6 +67,9 @@ def test_E1_E2_M1_set_up_through_the_api_with_the_meter_from_mqtt(home: Home) ->
         lambda: (home.number("sensor.garage_dynamic_charger_limit") or 99) <= 16, 30, "16 A or less"
     )
     assert not any("max_limit" in c["service"] for c in home.calls())
+    # The card's car link: the charger's state names its car's device.
+    charger_state = ha.state("sensor.garage_state")
+    assert charger_state is not None and charger_state["attributes"]["car_device_id"]
 
 
 def test_K3_U3_a_reduction_reaches_the_charger_within_15_seconds(home: Home) -> None:

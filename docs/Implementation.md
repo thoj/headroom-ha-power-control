@@ -105,7 +105,7 @@ This step proves the addon on a real, untouched Home Assistant, with a stand-in 
 
 **Gate:** the level 4 tests pass on the stable version and on the beta.
 
-Level 4 found four things the lower levels could not: Home Assistant 2026.12 deprecates two calls Headroom made (`via_device` in device info, now linked through the device registry; `show_advanced_options`, replaced by a collapsed section for the window setting), a circuit was named by its Easee id in the log, and the stand-in had to keep its limits through a restart as a real charger does.
+Level 4 found four things the lower levels could not: Home Assistant 2026.12 deprecates two calls Headroom made (`via_device` in device info, now linked through the device registry; `show_advanced_options`, replaced by a collapsed section for the window setting), a circuit was named by its Easee id in the log, and the stand-in had to keep its limits through a restart as a real charger does. The real home then showed a third deprecated call, the device lookup behind the card's car link, which level 4 missed because its charger had no car. **Decided 2026-12-15:** Headroom supports Home Assistant 2026.10 and later, and level 3 runs on 2026.10, which turns deprecated calls into errors.
 
 ## Step 5: real home and release
 
@@ -142,6 +142,7 @@ Every open question in the Requirements tab blocks one step. This table shows wh
 | Default hour budget, or always entered by the user | Step 3 | Your decision |
 | How the Docker instance gets its test user, and where the stand-in charger lives | Step 4 | A short trial in step 4 |
 | Who runs the real-home tests, and on which home | Step 5 | Your decision. **Decided 2026-12-15:** the owner, on the home the probes ran on |
+| Oldest Home Assistant supported | Step 5 | Your decision. **Decided 2026-12-15:** 2026.10, the oldest release the level 3 test package runs on; 2026.2 is dropped |
 
 ## Repository layout
 

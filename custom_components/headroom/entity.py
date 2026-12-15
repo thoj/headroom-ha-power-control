@@ -50,6 +50,7 @@ class HeadroomEntity(Entity):
                 name=item.title,
                 manufacturer="Headroom",
                 model=item.type.capitalize(),
+                via_device_id=runtime.home_device_id,  # E4: under the home's device.
             )
 
     async def async_added_to_hass(self) -> None:
@@ -68,35 +69,22 @@ def add_per_item(
 ) -> None:
     """Add the home's entities, then each item's under its subentry (E2)."""
     runtime: HeadroomRuntime = entry.runtime_data
-    _link_devices(hass, runtime)
+    runtime.home_device_id = _home_device(hass, runtime)
     add(list(make(runtime, HOME, "home")))
     for item in runtime.items:
         add(list(make(runtime, item.id, item.type)), config_subentry_id=item.id)
 
 
-def _link_devices(hass: HomeAssistant, runtime: HeadroomRuntime) -> None:
-    """Each item's device hangs under the home's device.
-
-    Linked in the registry, since DeviceInfo's via_device is deprecated from Home Assistant
-    2026.12 while 2026.2, the oldest supported, has no via_device_id in DeviceInfo.
-    """
-    registry = dr.async_get(hass)
-    entry_id = runtime.entry.entry_id
-    home = registry.async_get_or_create(
-        config_entry_id=entry_id,
-        identifiers={(DOMAIN, entry_id)},
-        name="Headroom",
-        manufacturer="Headroom",
-        entry_type=DeviceEntryType.SERVICE,
-    )
-    for item in runtime.items:
-        device = registry.async_get_or_create(
-            config_entry_id=entry_id,
-            config_subentry_id=item.id,
-            identifiers={(DOMAIN, item.id)},
-            name=item.title,
+def _home_device(hass: HomeAssistant, runtime: HeadroomRuntime) -> str:
+    """Create the home's device first, so each item's device can name it as via_device_id."""
+    return (
+        dr.async_get(hass)
+        .async_get_or_create(
+            config_entry_id=runtime.entry.entry_id,
+            identifiers={(DOMAIN, runtime.entry.entry_id)},
+            name="Headroom",
             manufacturer="Headroom",
-            model=item.type.capitalize(),
+            entry_type=DeviceEntryType.SERVICE,
         )
-        if device.via_device_id != home.id:
-            registry.async_update_device(device.id, via_device_id=home.id)
+        .id
+    )

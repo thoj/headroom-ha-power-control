@@ -51,7 +51,7 @@ async def test_E1_the_hour_budget_has_no_default_and_is_required(
 
 
 def vol_undefined() -> Any:
-    import voluptuous as vol
+    import probatio as vol
 
     return vol.UNDEFINED
 
