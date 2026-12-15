@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from .model import MeterReading
+
 
 def _dt(value: str | None) -> datetime | None:
     return datetime.fromisoformat(value) if value is not None else None
@@ -322,6 +324,9 @@ class ControlState:
     month_key: str | None = None
     month_complete: bool = False  # The controller has seen every hour of this month.
     enabled: bool = True  # K8: the master switch.
+    # K6: the last usable meter reading, held through a short dropout. Not stored: after a
+    # restart there is nothing to hold.
+    last_meter: MeterReading | None = field(default=None, compare=False)
 
     def copy(self) -> ControlState:
         """A copy safe to change without touching this one. Cheap: tuples are shared."""

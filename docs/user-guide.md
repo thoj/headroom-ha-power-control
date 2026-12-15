@@ -59,6 +59,10 @@ Change any item later with its **⋮ > Reconfigure**, and the global settings wi
 anything to chargers, loads or thermostats. Notifications are still sent. The status shows
 **Dry run** while it is on. Leave it on for a day or two and read the log (below).
 
+In dry run Headroom acts as if each charger had taken its limit, so the log shows each action
+once and what Headroom would do next. The house does not respond as it would in real control,
+so a reduction can be followed by more, smaller ones.
+
 ### Advanced: budget window
 
 At the bottom of **Configure**, the folded **Advanced** section holds the budget window
@@ -191,7 +195,7 @@ time and what Headroom had sent. That last list shows another service changing t
 
 | What you see | What it means | What to do |
 | --- | --- | --- |
-| Status **Safe mode** | Headroom lost the meter: the import power entity is unavailable or has not reported for a minute. Chargers drop to their minimum current; loads and thermostats stay as they are. | Check the meter reader and its MQTT connection. Headroom goes back to normal by itself when values come again. |
+| Status **Safe mode** | Headroom lost the meter: the import power entity has had no usable value for a minute. A shorter dropout is bridged with the last value. Chargers drop to their minimum current; loads and thermostats stay as they are. | Check the meter reader and its MQTT connection. Headroom goes back to normal by itself when values come again. |
 | Status **Over budget** | Everything Headroom may reduce is already down, and the hour still looks set to go over. | Nothing to fix in Headroom: the rest of the house is drawing more than the budget. Raise the budget, or add loads or thermostats it may shed. |
 | A charger's row says its limit was set by another service, or the diagnostics list limit changes by others | Something else, usually Easee smart charging or Tibber, changes the charger's dynamic limit. The two fight over it. | Turn off Easee smart charging and Tibber's load balancing for that charger, or set the charger to **Limits only**. |
 | The log shows an action that **failed** | The Easee action was refused or did not reach the charger, for example while the Easee cloud is down. | When the charger does not show the new limit, Headroom sends it again. If it keeps failing, check the Easee integration. |

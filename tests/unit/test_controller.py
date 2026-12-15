@@ -450,6 +450,23 @@ def test_K6_safe_mode_without_any_meter_value() -> None:
     assert result.commands == ()
 
 
+def test_K6_a_short_dropout_is_held_like_silence() -> None:
+    """The real home, 2026-12-15: the reader's power went unavailable for about 20 s every few
+    hours, and each time Headroom dropped both chargers to 6 A at once."""
+    cfg = config(10.0)
+    state, _, _ = run_constant(cfg, HALF_HOUR, timedelta(minutes=2), 6000, {"g": charging(16)})
+    last_value = HALF_HOUR + timedelta(minutes=2)
+    for i in range(1, 6):  # 50 s with no usable value.
+        result = step(cfg, state, readings(last_value + TEN_S * i, None, {"g": charging(16)}))
+        state = result.state
+        assert not result.status.safe_mode
+        assert result.commands == ()
+    # A minute after the last value, it is lost.
+    result = step(cfg, state, readings(last_value + TEN_S * 7, None, {"g": charging(16)}))
+    assert result.status.safe_mode
+    assert any("meter lost" in getattr(c, "reason", "") for c in result.commands)
+
+
 def test_K6_safe_mode_leaves_paused_charger_paused() -> None:
     state = ControlState(chargers={"g": ChargerState(paused_by_us=True, paused_at=T0)})
     result = step(

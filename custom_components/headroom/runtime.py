@@ -44,6 +44,7 @@ from .core import (
     ControlState,
     Readings,
     Status,
+    as_obeyed,
     set_charge_now,
     set_enabled,
     set_excluded,
@@ -90,6 +91,9 @@ class HeadroomRuntime:
         self.status: Status | None = None
         self.assumed: dict[str, tuple[float, datetime]] = {}  # S4: car id -> value, when set
         self.setup_sent: list[str] = []
+        # N8: in dry run, what setup would have sent, so it is logged once and not at every
+        # reload. Kept apart from setup_sent, so turning dry run off sends it for real.
+        self.dry_setup: list[str] = []
         self.store: Store[dict[str, Any]] = Store(hass, STORE_VERSION, store_key(entry.entry_id))
         self.sender = Sender(
             hass,
@@ -141,6 +145,7 @@ class HeadroomRuntime:
             for car, (pct, at) in data.get("assumed", {}).items()
         }
         self.setup_sent = list(data.get("setup_sent", []))
+        self.dry_setup = list(data.get("dry_setup", []))
         self.overrides = dict(data.get("overrides", {}))
         try:
             self.base_config = self._build(self.overrides)
@@ -154,6 +159,7 @@ class HeadroomRuntime:
             "state": self.state.to_dict(),
             "assumed": {car: [pct, at.isoformat()] for car, (pct, at) in self.assumed.items()},
             "setup_sent": self.setup_sent,
+            "dry_setup": self.dry_setup,
             "overrides": self.overrides,
         }
 
@@ -275,12 +281,16 @@ class HeadroomRuntime:
     async def _send_setup(self) -> None:
         """C7, U7: phase modes and offline limits, sent once and again only when changed."""
         commands = setup_commands(self.config)
-        new = [c for c in commands if _signature(c) not in self.setup_sent]
+        done = self.dry_setup if self.dry_run else self.setup_sent
+        new = [c for c in commands if _signature(c) not in done]
         if not new:
             return
         await self.sender.send(new, self.dry_run)
-        if not self.dry_run:  # What is sent now, and nothing older, counts as sent.
-            self.setup_sent = sorted(_signature(c) for c in commands)
+        signatures = sorted(_signature(c) for c in commands)  # What is sent now, nothing older.
+        if self.dry_run:
+            self.dry_setup = signatures
+        else:
+            self.setup_sent = signatures
 
     # ------------------------------------------------------------ steps
 
@@ -328,7 +338,10 @@ class HeadroomRuntime:
             if self._learn_circuits():
                 await self._send_setup()
             try:
-                result = step(self.config, self.state, self.read(dt_util.now()))
+                readings = self.read(dt_util.now())
+                if self.dry_run:  # N8: the chargers as they would be, had they obeyed.
+                    readings = as_obeyed(self.state, readings)
+                result = step(self.config, self.state, readings)
             except Exception:
                 _LOGGER.exception("Headroom's control step failed; nothing was sent")
                 return

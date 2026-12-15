@@ -172,13 +172,18 @@ def step(config: ControlConfig, state: ControlState, readings: Readings) -> Step
     st = state.copy()
     prev_step = st.last_step_at
 
-    meter = readings.meter
+    # K6: an unusable value (unavailable, say) is held like silence: the last usable reading
+    # counts until it is older than the meter timeout. The reader's power dropped out for
+    # about 20 s every few hours on the real home.
+    meter = readings.meter if readings.meter is not None else st.last_meter
+    if readings.meter is not None:
+        st.last_meter = readings.meter
     safe_mode = meter is None or now - meter.updated_at > config.meter_timeout
     power_w = meter.power_w if meter is not None else (st.last_power_w or 0.0)
 
     _advance_window(st, now, start, window, local_now.tzinfo)
     month = _month(config, st, meter, local_now, start, prev_step)
-    energy = _energy_so_far(st, readings.meter, now, start)
+    energy = _energy_so_far(st, meter, now, start)
     st.last_step_at = now
     st.last_power_w = power_w
     st.safe_mode = safe_mode

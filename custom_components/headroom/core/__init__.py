@@ -6,6 +6,7 @@ its own (N5). Home Assistant and the simulator both drive it through ``step``.
 
 from .circuit import setup_commands
 from .controller import StepResult, step
+from .dryrun import as_obeyed
 from .model import (
     BudgetConfig,
     CarConfig,
@@ -98,6 +99,7 @@ __all__ = [
     "ThermostatReading",
     "TurnOffLoad",
     "TurnOnLoad",
+    "as_obeyed",
     "set_charge_now",
     "set_enabled",
     "set_excluded",

@@ -139,6 +139,29 @@ async def test_N8_dry_run_calls_no_action(
     assert any(e.action == "easee.set_charger_dynamic_limit" for e in log)
 
 
+async def test_N8_dry_run_logs_each_action_once_and_sees_no_other_service(
+    hass: HomeAssistant, meter: dict[str, str], easee_calls: Calls, freezer: FrozenDateTimeFactory
+) -> None:
+    """The real home, 2026-12-15: the charger kept its own limit, as nothing was sent, so dry
+    run logged the same reduction every 30 s, reported another service, and logged the setup
+    actions again at every reload."""
+    entry = await _garage(hass, meter, freezer, dry_run=True)
+    for _ in range(18):  # Three minutes; the charger still reports its own 16 A.
+        freezer.tick(timedelta(seconds=10))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+    log = list(entry.runtime_data.sender.log)
+    limits = [e.reason for e in log if e.action == "easee.set_charger_dynamic_limit"]
+    assert len(limits) == len(set(limits)) >= 1
+    assert not any(e.action.startswith("notify") for e in log)
+    setup = [e for e in log if e.action == "easee.set_charger_phase_mode"]
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    again = [e for e in entry.runtime_data.sender.log if e.action == "easee.set_charger_phase_mode"]
+    assert len(setup) == 1 and again == []
+    assert easee_calls == []
+
+
 async def test_N3_the_state_comes_back_after_a_reload_and_control_resumes(
     hass: HomeAssistant, meter: dict[str, str], easee_calls: Calls, freezer: FrozenDateTimeFactory
 ) -> None:

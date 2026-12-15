@@ -40,7 +40,7 @@ The addon reads the meter through the Home Assistant entities that the amsleser.
 - **M2 (must)** Two values are required: active import power in W, and energy imported so far this clock hour in kWh. An hour value above 100 kWh is some other total, such as the meter's lifetime import: setup refuses it and the addon never trusts it, adding up power instead (real home, 2026-12-15: Accumulated active import was picked, as it has the same unit and device class as Current hour used).
 - **M3 (must)** When the reader gives no value for this hour's import, the addon builds it by summing import power over time. The meter's own cumulative counter is not enough, because Norwegian meters update it only once an hour.
 - **M4 (should)** Two more entities are optional: current active month threshold, and maximum hour this month. The reader's MQTT payload lists both, together with consumption this hour ([amsleser.no wiki](https://wiki.amsleser.no/en/api/mqtt)). On the installed reader the month maximum entity is the average of the month's three peaks, not the highest single hour, and the three peaks are entities of their own; see the answered open question below.
-- **M5 (must)** The meter counts as lost when no new power value has arrived for 60 seconds. The addon then enters safe mode, described under control behaviour.
+- **M5 (must)** The meter counts as lost when no new power value has arrived for 60 seconds. The addon then enters safe mode, described under control behaviour. An unusable value, such as unavailable, counts as no new value: the last usable one is held until it is 60 seconds old (real home, 2026-12-15: the reader's power went unavailable for about 20 s every few hours, and each time the chargers dropped to their minimum).
 - **M6 (must)** Hour boundaries follow the Home Assistant clock. The safety margin covers the few seconds the meter's own clock may differ.
 - **M7 (must)** Only import counts. Export and solar production are ignored in version 1.
 
@@ -320,7 +320,7 @@ A Home Assistant card is a small JavaScript element that receives its settings a
 - **N5 (must)** The control logic is separate from the Home Assistant code, so it can be tested against recorded meter data.
 - **N6 (must)** The addon works with at least 4 chargers, 20 loads and 20 thermostats.
 - **N7 (should)** The UI is available in English and Norwegian.
-- **N8 (must)** A dry-run mode calculates and logs every action but sends nothing to chargers, loads or thermostats.
+- **N8 (must)** A dry-run mode calculates and logs every action but sends nothing to chargers, loads or thermostats. Since nothing reaches them, each charger is read as if it had obeyed: its limit as the one last sent, and paused if the addon paused it. So an action is logged once, not sent again because the charger did not take it, and never taken for another service changing the limit. Setup actions are logged once too, not at every reload; what was really sent is kept apart, so turning dry run off sends them for real (real home, 2026-12-15).
 - **N9 (must)** The budget window length is an advanced setting, in a collapsed section of the settings form, so tests against a real instance can use a window of 2 minutes. The safety net's timing shortens in step: a minute of the circuit time to live lasts the window divided by 60, so 2 s with a 2 minute window. The addon still sends 15 minutes; a stand-in charger told the same scale lets it run out after 30 s, renewed after 20 s. With the normal 60 minute window nothing changes.
 
 ## Out of scope for version 1
