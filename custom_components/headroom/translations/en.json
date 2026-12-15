@@ -32,6 +32,7 @@
     "error": {
       "bad_power_unit": "This sensor does not report W or kW.",
       "bad_energy_unit": "This sensor does not report kWh or Wh.",
+      "not_an_hour_counter": "This sensor shows more than 100 kWh, so it is not this hour's import: it is probably the meter's total import. Pick the sensor that counts this hour's import, such as Current hour used.",
       "too_many_peaks": "Pick at most 3 peak sensors.",
       "invalid": "{error}"
     },
@@ -92,6 +93,7 @@
     "error": {
       "bad_power_unit": "This sensor does not report W or kW.",
       "bad_energy_unit": "This sensor does not report kWh or Wh.",
+      "not_an_hour_counter": "This sensor shows more than 100 kWh, so it is not this hour's import: it is probably the meter's total import. Pick the sensor that counts this hour's import, such as Current hour used.",
       "too_many_peaks": "Pick at most 3 peak sensors.",
       "invalid": "{error}"
     }

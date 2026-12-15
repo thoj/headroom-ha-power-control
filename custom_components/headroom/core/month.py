@@ -79,8 +79,6 @@ def month_budget(
     them; counting it as another day's only lowers the budget.
     """
     static = config.hour_budget_kwh
-    if not config.dynamic:
-        return MonthBudget(static)
     if meter_peaks_kwh is not None:
         peaks = sorted(meter_peaks_kwh, reverse=True)[:PEAK_DAYS]
         others = peaks
@@ -92,13 +90,17 @@ def month_budget(
     else:
         # Part of the month is unknown, so a peak may be missing: stay at the static budget.
         own = tuple(sorted(day_peaks.values(), reverse=True)[:PEAK_DAYS])
-        return MonthBudget(static, "static: month not yet fully known", peaks_kwh=own)
+        if config.dynamic:
+            return MonthBudget(static, "static: month not yet fully known", peaks_kwh=own)
+        return MonthBudget(static, peaks_kwh=own)
     average = three_peak_average(peaks)
     if meter_threshold_kwh is not None:
         limit = meter_threshold_kwh
         source = "meter" if meter_peaks_kwh is not None else "meter step, own peaks"
     else:
         limit = step_limit(average, config.tariff_steps_kwh)
+    if not config.dynamic:  # B2: the month is shown, but the budget stays static.
+        return MonthBudget(static, "static", average, limit, tuple(peaks))
     budget = min(limit, PEAK_DAYS * limit - sum(others[: PEAK_DAYS - 1]))
     if config.ceiling_kwh is not None:
         budget = min(budget, config.ceiling_kwh)  # B9

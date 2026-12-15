@@ -24,6 +24,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import section
 from homeassistant.helpers import selector as sel
 
+from . import readers
 from .config import Item, budget_config, control_config, next_number
 from .const import (
     BUDGET_DYNAMIC,
@@ -88,6 +89,7 @@ from .const import (
     SUBENTRY_THERMOSTAT,
     VOLTAGES,
 )
+from .core.const import MAX_HOUR_IMPORT_KWH
 from .devices import charger_entities, device_sensors, is_easee_charger
 from .easee import DOMAIN as EASEE_DOMAIN
 
@@ -215,6 +217,10 @@ def _check_settings(hass: HomeAssistant, settings: Mapping[str, Any]) -> tuple[d
     for key in (CONF_HOUR, CONF_THRESHOLD):
         if not _unit_ok(hass, settings.get(key), ENERGY_UNITS):
             errors[key] = "bad_energy_unit"
+    if CONF_HOUR not in errors and (hour := settings.get(CONF_HOUR)):
+        value = readers.number(hass.states.get(hour), ENERGY_UNITS)
+        if value is not None and value > MAX_HOUR_IMPORT_KWH:  # M2: a lifetime total.
+            errors[CONF_HOUR] = "not_an_hour_counter"
     peaks = settings.get(CONF_PEAKS) or []
     if len(peaks) > MAX_PEAKS:
         errors[CONF_PEAKS] = "too_many_peaks"

@@ -104,3 +104,7 @@ DEFAULT_TURN_DOWN_C = 3.0
 DEFAULT_LOWEST_ROOM_C = 16.0
 DEFAULT_MAX_DOWN = timedelta(minutes=60)
 DEFAULT_MIN_NORMAL = timedelta(minutes=15)
+
+# M2: no home imports this much in an hour, so a larger hour counter is some other total, such
+# as the meter's lifetime import. The setup refuses it, and the control step never trusts it.
+MAX_HOUR_IMPORT_KWH = 100.0

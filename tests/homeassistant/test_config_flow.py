@@ -77,6 +77,8 @@ async def test_E3_pickers_offer_only_sensors_with_a_fitting_unit(
             "month_peak_entities",
             "too_many_peaks",
         ),
+        # M2: the real home, 2026-12-15, picked Accumulated active import as the hour counter.
+        ({"hour_import_entity": "sensor.ams_tpi"}, "hour_import_entity", "not_an_hour_counter"),
         ({"tariff_steps_kwh": "5, 2"}, "base", "invalid"),
         ({"tariff_steps_kwh": "two"}, "base", "invalid"),
         ({"ceiling_kwh": 3.0}, "base", "invalid"),

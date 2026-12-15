@@ -37,7 +37,7 @@ Two goals shape every requirement below:
 The addon reads the meter through the Home Assistant entities that the amsleser.no reader creates over MQTT. It does not talk to the reader directly.
 
 - **M1 (must)** Every meter value is a Home Assistant entity that the user picks during setup. Any sensor with the right unit works, so the addon is not tied to one reader.
-- **M2 (must)** Two values are required: active import power in W, and energy imported so far this clock hour in kWh.
+- **M2 (must)** Two values are required: active import power in W, and energy imported so far this clock hour in kWh. An hour value above 100 kWh is some other total, such as the meter's lifetime import: setup refuses it and the addon never trusts it, adding up power instead (real home, 2026-12-15: Accumulated active import was picked, as it has the same unit and device class as Current hour used).
 - **M3 (must)** When the reader gives no value for this hour's import, the addon builds it by summing import power over time. The meter's own cumulative counter is not enough, because Norwegian meters update it only once an hour.
 - **M4 (should)** Two more entities are optional: current active month threshold, and maximum hour this month. The reader's MQTT payload lists both, together with consumption this hour ([amsleser.no wiki](https://wiki.amsleser.no/en/api/mqtt)). On the installed reader the month maximum entity is the average of the month's three peaks, not the highest single hour, and the three peaks are entities of their own; see the answered open question below.
 - **M5 (must)** The meter counts as lost when no new power value has arrived for 60 seconds. The addon then enters safe mode, described under control behaviour.
@@ -49,7 +49,7 @@ The addon reads the meter through the Home Assistant entities that the amsleser.
 The hour budget is a fixed kWh value by default. In dynamic mode it rises to the top of the tariff step the month has already landed in.
 
 - **B1 (must)** The budget is measured in kWh per clock hour. The window length is one constant in the code, so a 15-minute window can be added later.
-- **B2 (must)** Static mode is the default. The user sets one hour budget, and it can be changed at any time through an entity.
+- **B2 (must)** Static mode is the default. The user sets one hour budget, and it can be changed at any time through an entity. The month's peaks, three-peak average and tariff step are still worked out and shown in static mode; only the budget ignores them.
 - **B3 (must)** A safety margin, default 0.3 kWh, is subtracted from the budget before any comparison.
 - **B4 (must)** The tariff steps are a list of upper limits the user can edit. The default list is 2, 5, 10, 15, 20 and 25 kWh.
 - **B5 (must)** In dynamic mode the effective budget is the upper limit of the month's current step, capped so that an hour at the budget cannot lift the three-peak average out of that step: at most three times the limit minus the two highest peaks on other days. It is never lower than the static budget.

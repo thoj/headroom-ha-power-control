@@ -115,6 +115,19 @@ def test_B2_static_mode_ignores_the_month() -> None:
     assert month.source == "static"
 
 
+def test_B2_static_mode_still_shows_the_month() -> None:
+    """Seen on the real home, 2026-12-15: the month sensors were Unknown in static mode."""
+    month = month_budget(BudgetConfig(10.0), {}, DAY1, False, 15.0, (15.64, 13.50, 15.55))
+    assert month.budget_kwh == 10.0  # The budget stays static.
+    assert month.average_kwh == pytest.approx(14.897, abs=1e-3)
+    assert month.step_limit_kwh == 15.0
+    assert month.peaks_kwh == (15.64, 15.55, 13.50)
+    own = month_budget(BudgetConfig(5.0), {DAY1: 9.0, DAY2: 3.0}, DAY3, True)
+    assert (own.budget_kwh, own.average_kwh, own.step_limit_kwh) == (5.0, 4.0, 5.0)
+    partial = month_budget(BudgetConfig(5.0), {DAY1: 9.0}, DAY2, False)
+    assert (partial.average_kwh, partial.peaks_kwh) == (None, (9.0,))
+
+
 def test_B5_requirements_example_rises_to_the_top_of_the_step() -> None:
     # Static 5 kWh, a cold week puts the three-peak average at 6.1: the 5 to 10 step.
     month = month_budget(DYNAMIC, {DAY1: 6.1, DAY2: 6.1, DAY3: 6.1}, DAY4, True)

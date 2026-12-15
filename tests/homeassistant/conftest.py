@@ -40,6 +40,9 @@ def meter(hass: HomeAssistant) -> dict[str, str]:
         "sensor.ams_hour", "1.2", {"unit_of_measurement": "kWh", "device_class": "energy"}
     )
     hass.states.async_set("sensor.ams_threshold", "5", {"unit_of_measurement": "kWh"})
+    hass.states.async_set(  # The meter's lifetime import: kWh and energy, but not this hour's.
+        "sensor.ams_tpi", "117566.38", {"unit_of_measurement": "kWh", "device_class": "energy"}
+    )
     for i in (1, 2, 3, 4):
         hass.states.async_set(f"sensor.ams_peak_{i}", "4", {"unit_of_measurement": "kWh"})
     hass.states.async_set(

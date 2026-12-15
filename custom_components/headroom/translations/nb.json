@@ -32,6 +32,7 @@
     "error": {
       "bad_power_unit": "Denne sensoren rapporterer ikke W eller kW.",
       "bad_energy_unit": "Denne sensoren rapporterer ikke kWh eller Wh.",
+      "not_an_hour_counter": "Denne sensoren viser mer enn 100 kWh, så den er ikke forbruket denne timen: trolig er den målerens totale forbruk. Velg sensoren som teller forbruket denne timen, for eksempel Current hour used.",
       "too_many_peaks": "Velg høyst 3 sensorer for toppverdier.",
       "invalid": "{error}"
     },
@@ -92,6 +93,7 @@
     "error": {
       "bad_power_unit": "Denne sensoren rapporterer ikke W eller kW.",
       "bad_energy_unit": "Denne sensoren rapporterer ikke kWh eller Wh.",
+      "not_an_hour_counter": "Denne sensoren viser mer enn 100 kWh, så den er ikke forbruket denne timen: trolig er den målerens totale forbruk. Velg sensoren som teller forbruket denne timen, for eksempel Current hour used.",
       "too_many_peaks": "Velg høyst 3 sensorer for toppverdier.",
       "invalid": "{error}"
     }

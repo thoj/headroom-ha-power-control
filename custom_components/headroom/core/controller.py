@@ -48,6 +48,7 @@ from .const import (
     FOREIGN_CHANGE_PERIOD,
     FOREIGN_CHANGES,
     LIMIT_LOG_KEPT,
+    MAX_HOUR_IMPORT_KWH,
     MAX_HOURLY_TOTALS,
     MAX_RESENDS,
     NOT_DRAWING_W,
@@ -412,6 +413,9 @@ def _energy_so_far(
 ) -> float:
     """Energy imported this window: the meter's hour counter when trusted, else integrated."""
     if meter is None or meter.hour_import_kwh is None:
+        return st.integrated_kwh
+    if meter.hour_import_kwh > MAX_HOUR_IMPORT_KWH:  # M2: not an hour counter.
+        st.meter_hour_trusted = False
         return st.integrated_kwh
 
     value = meter.hour_import_kwh

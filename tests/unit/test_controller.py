@@ -285,6 +285,18 @@ def test_M2_meter_hour_import_is_used_when_given() -> None:
     assert result.status.energy_kwh == pytest.approx(2.5)
 
 
+def test_M2_a_lifetime_total_is_never_taken_for_the_hour_counter() -> None:
+    """The real home, 2026-12-15: Accumulated active import (117,566 kWh) was picked."""
+    state = ControlState()
+    for i in range(3):
+        result = step(
+            config(10.0), state, readings(HALF_HOUR + TEN_S * i, 3600, {}, hour_kwh=117566.38)
+        )
+        state = result.state
+    assert not state.meter_hour_trusted
+    assert result.status.energy_kwh == pytest.approx(0.02)  # From power: 3.6 kW for 20 s.
+
+
 def test_M2_hour_import_is_brought_up_to_date_with_power() -> None:
     result = step(
         config(10.0),
