@@ -119,7 +119,7 @@
             "name": "Navn",
             "device_id": "Easee-lader",
             "phase_mode": "Fasemodus",
-            "voltage": "Linjespenning",
+            "voltage": "Nettsystem",
             "min_current_a": "Minste strøm",
             "max_current_a": "Største strøm",
             "priority": "Prioritet",
@@ -128,7 +128,8 @@
           },
           "data_description": {
             "priority": "1 er høyest.",
-            "control_mode": "Med bare grenser senker Headroom bare grensen; Tibber eller lignende starter og stopper bilen."
+            "control_mode": "Med bare grenser senker Headroom bare grensen; Tibber eller lignende starter og stopper bilen.",
+            "voltage": "Spør elektrikeren hvis du er usikker. På 3 faser trekker en bil om lag 690 W per ampere på TN og om lag 400 W på IT."
           }
         },
         "generic": {
@@ -141,7 +142,7 @@
             "status_entity": "Statusentitet",
             "charge_switch_entity": "Ladebryter",
             "phase_mode": "Fasemodus",
-            "voltage": "Linjespenning",
+            "voltage": "Nettsystem",
             "min_current_a": "Minste strøm",
             "max_current_a": "Største strøm",
             "priority": "Prioritet",
@@ -153,7 +154,8 @@
             "control_mode": "Med bare grenser senker Headroom bare grensen; Tibber eller lignende starter og stopper bilen.",
             "limit_entity": "En number- eller input_number-entitet i A som Headroom skriver laderens strømgrense til.",
             "status_entity": "Valgfri. En sensor med laderens tilstand, eller en binærsensor som er på når en bil står i. Uten den lader laderen når den trekker strøm.",
-            "charge_switch_entity": "Valgfri. En bryter som tillater lading når den er på. Med den kan Headroom pause laderen."
+            "charge_switch_entity": "Valgfri. En bryter som tillater lading når den er på. Med den kan Headroom pause laderen.",
+            "voltage": "Spør elektrikeren hvis du er usikker. På 3 faser trekker en bil om lag 690 W per ampere på TN og om lag 400 W på IT."
           }
         },
         "reconfigure": {
@@ -162,7 +164,7 @@
             "name": "Navn",
             "device_id": "Easee-lader",
             "phase_mode": "Fasemodus",
-            "voltage": "Linjespenning",
+            "voltage": "Nettsystem",
             "min_current_a": "Minste strøm",
             "max_current_a": "Største strøm",
             "priority": "Prioritet",
@@ -171,7 +173,8 @@
           },
           "data_description": {
             "priority": "1 er høyest.",
-            "control_mode": "Med bare grenser senker Headroom bare grensen; Tibber eller lignende starter og stopper bilen."
+            "control_mode": "Med bare grenser senker Headroom bare grensen; Tibber eller lignende starter og stopper bilen.",
+            "voltage": "Spør elektrikeren hvis du er usikker. På 3 faser trekker en bil om lag 690 W per ampere på TN og om lag 400 W på IT."
           }
         },
         "reconfigure_generic": {
@@ -184,7 +187,7 @@
             "status_entity": "Statusentitet",
             "charge_switch_entity": "Ladebryter",
             "phase_mode": "Fasemodus",
-            "voltage": "Linjespenning",
+            "voltage": "Nettsystem",
             "min_current_a": "Minste strøm",
             "max_current_a": "Største strøm",
             "priority": "Prioritet",
@@ -196,7 +199,8 @@
             "control_mode": "Med bare grenser senker Headroom bare grensen; Tibber eller lignende starter og stopper bilen.",
             "limit_entity": "En number- eller input_number-entitet i A som Headroom skriver laderens strømgrense til.",
             "status_entity": "Valgfri. En sensor med laderens tilstand, eller en binærsensor som er på når en bil står i. Uten den lader laderen når den trekker strøm.",
-            "charge_switch_entity": "Valgfri. En bryter som tillater lading når den er på. Med den kan Headroom pause laderen."
+            "charge_switch_entity": "Valgfri. En bryter som tillater lading når den er på. Med den kan Headroom pause laderen.",
+            "voltage": "Spør elektrikeren hvis du er usikker. På 3 faser trekker en bil om lag 690 W per ampere på TN og om lag 400 W på IT."
           }
         },
         "entities": {
@@ -399,6 +403,12 @@
       "options": {
         "full": "Full kontroll",
         "limits_only": "Bare grenser (en annen tjeneste starter og stopper ladingen)"
+      }
+    },
+    "voltage": {
+      "options": {
+        "400": "TN: 230 V til nøytral, 400 V mellom fasene",
+        "230": "IT: 230 V mellom fasene, uten nøytralleder"
       }
     }
   },

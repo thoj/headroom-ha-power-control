@@ -451,7 +451,7 @@ class ChargerFlow(_ItemFlow):
                 vol.Required(CONF_PHASE_MODE, default="three"): select_field(
                     list(driver.phase_modes), CONF_PHASE_MODE
                 ),
-                vol.Required(CONF_VOLTAGE, default="230"): select_field(list(VOLTAGES), None),
+                vol.Required(CONF_VOLTAGE, default="400"): select_field(list(VOLTAGES), "voltage"),
                 vol.Required(CONF_MIN_A, default=6): number_field(6, 32, 1, "A"),
                 vol.Required(CONF_MAX_A, default=16): number_field(6, 32, 1, "A"),
                 vol.Required(

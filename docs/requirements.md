@@ -76,7 +76,7 @@ Each charger has its own settings, and the chargers share the available headroom
 | Status entity | Sensor showing connected, charging, paused or done | Required (Easee), none (generic) |
 | Power entity | Sensor in W or kW | Required |
 | Phase mode | 1 phase, 3 phase or switchable (switchable: Easee only) | 3 phase |
-| Line voltage | 230 V or 400 V | 230 V |
+| Electrical system | TN (230 V to neutral, 400 V between phases) or IT (230 V between phases) | TN |
 | Minimum current | 6–32 A | 6 A |
 | Maximum current | 6–32 A | 16 A |
 | Priority | 1 is highest | Order added |
@@ -372,6 +372,7 @@ Version 1 leaves these out to stay simple:
   - **Answer (2026-12-14, Pow-K+ firmware v2.3.6):** all three do. Active import (W) updates about every 10 s and Current hour used (kWh) about every 12.5 s, so M3's summing of power is only a fallback. Tariff threshold (kWh) is the month threshold for B6; it showed 15.00 kWh. Month max (kWh) is the **average of the three month peaks**, not the highest hour: peaks 15.64, 13.50 and 15.55 kWh average to the 14.90 it showed. Current month peak 1, 2 and 3 are entities too, so the addon's own B7 calculation can be checked against them.
   - The reader also gives Tariff threshold 1 to 9 (Unknown: no step list set in the reader), per-phase currents and voltages, and prices, all out of scope for version 1. A stale duplicate "Current month peak 3" entity showed Unknown and should not be picked.
   - Phase voltages of about 237 V do not show whether the grid is 230 V IT or 400 V TN, which the line voltage setting (C11) needs.
+  - **Answered (2026-12-15):** the real home is TN. Venstre drew 4,166 W at 6 A on 3 phases, 694 W per ampere, and the user confirmed TN. Both chargers had been set to 230 V, read as IT (398 W per ampere): the setting was labelled "Line voltage", which is the voltage between phases, and a TN home has 230 V per phase. It is now labelled as the electrical system, TN or IT, with each voltage spelled out, and TN is the default.
 - [ ] Which tariff steps and peak rule does the local grid company use?
 - [ ] Is the default reduction order right: slow down chargers, shed loads and thermostats, then pause chargers?
 - [x] With no price logic, should a car start charging at plug-in, or wait for a not-before time by default?

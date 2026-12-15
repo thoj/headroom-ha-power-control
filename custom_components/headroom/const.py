@@ -86,7 +86,7 @@ CONF_ZERO_STOPS: Final = "zero_stops"
 PHASE_MODES: Final = ("three", "one", "switchable")
 FIXED_PHASE_MODES: Final = ("three", "one")  # For a type with no circuit limit (G5)
 CONTROL_MODES: Final = ("full", "limits_only")
-VOLTAGES: Final = ("230", "400")
+VOLTAGES: Final = ("400", "230")  # TN first: the usual grid, and the default.
 
 # Units accepted by the entity pickers (E3), with the factor to W or kWh.
 POWER_UNITS: Final = {"W": 1.0, "kW": 1000.0}
