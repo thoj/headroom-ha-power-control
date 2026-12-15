@@ -91,6 +91,10 @@ DEADLINE_CHECK = timedelta(minutes=1)
 # S9: an at-risk car is back on track once the minimum current would deliver this much
 # more than it needs. Keeps the status from flapping around the line.
 ON_TRACK_MARGIN = 1.1
+# S9: once a car's real charge reached its target this session, it counts as at target until it
+# falls this many percentage points below. Preheating or standby took the real home's Tesla
+# from 80 % to 79 % before it left, and it was reported as missing its target.
+TARGET_HYSTERESIS_PCT = 3.0
 
 # L4, L5: sheddable load defaults.
 DEFAULT_LOAD_MIN_OFF = timedelta(minutes=5)

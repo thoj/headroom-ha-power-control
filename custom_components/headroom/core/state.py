@@ -211,6 +211,7 @@ class CarState:
     deadline: str = "no plan"
     deadline_checked_at: datetime | None = None
     miss_notified: bool = False
+    target_reached_pct: float | None = None  # S9: the target a real charge reached.
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -223,6 +224,7 @@ class CarState:
             "deadline": self.deadline,
             "deadline_checked_at": _iso(self.deadline_checked_at),
             "miss_notified": self.miss_notified,
+            "target_reached_pct": self.target_reached_pct,
         }
 
     @classmethod
@@ -237,6 +239,7 @@ class CarState:
             deadline=str(data.get("deadline", "no plan")),
             deadline_checked_at=_dt(data.get("deadline_checked_at")),
             miss_notified=bool(data.get("miss_notified", False)),
+            target_reached_pct=data.get("target_reached_pct"),
         )
 
 

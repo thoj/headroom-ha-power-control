@@ -55,6 +55,7 @@ from .const import (
     OWN_CHANGE_WINDOW,
     PHASE_CHANGE_GAP,
     PHASE_UP_HOLD,
+    TARGET_HYSTERESIS_PCT,
     UNDER_DRAW_AFTER,
     UNDER_DRAW_TOLERANCE_A,
 )
@@ -477,6 +478,7 @@ def _update_car(
         cst.delivered_kwh = cst.powered_kwh = 0.0
         cst.session_base_kwh = charger_reading.session_energy_kwh
         cst.miss_notified = False
+        cst.target_reached_pct = None
         cst.deadline_checked_at = None
         cst.deadline = DeadlineStatus.ON_TRACK.value
 
@@ -510,7 +512,18 @@ def _update_car(
     # S7: the car decides when it is full. When the charger reports it done, nothing more is
     # needed this session, whatever the assumed charge says; the charge itself is not changed.
     done = charger_reading.status is ChargerStatus.DONE
-    needed = 0.0 if done else energy_needed_kwh(soc, car)
+    # S9: a real charge that reached the target keeps it reached through a small drop, such
+    # as preheating before the car leaves. A new target or a larger drop starts again.
+    if real is not None and real >= car.target_pct:
+        cst.target_reached_pct = car.target_pct
+    elif cst.target_reached_pct != car.target_pct or (
+        real is not None and real < car.target_pct - TARGET_HYSTERESIS_PCT
+    ):
+        cst.target_reached_pct = None
+    reached = cst.target_reached_pct is not None
+    if reached and cst.deadline != DeadlineStatus.ON_TRACK.value:
+        cst.deadline_checked_at = None  # Worked out again at once, now with nothing needed.
+    needed = 0.0 if done or reached else energy_needed_kwh(soc, car)
 
     ready_by = next_at_or_after(car.ready_by, local_now)
     previous = DeadlineStatus(cst.deadline)
@@ -541,7 +554,7 @@ def _update_car(
 
     # S7: an assumed charge never ends a session; a real one at target, or the car itself
     # stopping (the charger reports done), lowers the car.
-    if done or (real is not None and needed <= 0):
+    if done or reached or (real is not None and needed <= 0):
         group = _GROUP_SATISFIED
     elif deadline in (DeadlineStatus.AT_RISK, DeadlineStatus.WILL_MISS):
         group = _GROUP_AT_RISK

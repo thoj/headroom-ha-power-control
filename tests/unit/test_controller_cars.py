@@ -363,3 +363,41 @@ def test_S7_S9_a_car_the_charger_reports_done_is_not_at_risk() -> None:
     # When the car starts again, its deadline is worked out at once.
     _, _, result = run(cfg(), {"g": charging(16)}, start=late + 2 * TEN_S, state=state)
     assert result.status.cars["car"].deadline is DeadlineStatus.AT_RISK
+
+
+def test_S9_S11_a_small_drop_after_reaching_the_target_is_not_a_miss() -> None:
+    """The real home, 2026-12-15: the Tesla reached 80 %, fell to 79 % at 06:05 as it began
+    preheating, and was reported at 06:54 as missing 80 % by 07:00."""
+    waiting = ChargerReading(status=ChargerStatus.CONNECTED, power_w=0.0, reported_limit_a=16.0)
+    night = T0.replace(hour=4)
+    full = {"car": CarReading(soc_pct=80, soc_updated_at=night)}
+    state, _, _ = run(cfg(), {"g": waiting}, start=night, cars=full)
+    drop = T0.replace(hour=6, minute=5)
+    cars = {"car": CarReading(soc_pct=79, soc_updated_at=drop)}
+    state, sent, result = run(cfg(), {"g": waiting}, start=drop, cars=cars, state=state, minutes=54)
+    car = result.status.cars["car"]
+    assert car.deadline is DeadlineStatus.ON_TRACK
+    assert car.energy_needed_kwh == 0
+    assert not any(isinstance(c, Notify) for c in sent)
+    # A larger drop opens the deadline again.
+    low = {"car": CarReading(soc_pct=76, soc_updated_at=drop + timedelta(minutes=55))}
+    _, sent, result = run(
+        cfg(), {"g": waiting}, start=drop + timedelta(minutes=55), cars=low, state=state
+    )
+    assert result.status.cars["car"].energy_needed_kwh > 0
+    assert any(isinstance(c, Notify) for c in sent)  # 2.7 kWh in 4 minutes: will miss.
+
+
+def test_S9_reaching_the_target_counts_only_for_that_target_and_session() -> None:
+    night = T0.replace(hour=4)
+    full = {"car": CarReading(soc_pct=80, soc_updated_at=night)}
+    state, _, _ = run(cfg(), {"g": charging(16)}, start=night, cars=full)
+    later = night + TEN_S
+    dropped = {"car": CarReading(soc_pct=79, soc_updated_at=later)}
+    raised = cfg(cars=(replace(CAR, target_pct=82),))
+    _, _, result = run(raised, {"g": charging(16)}, start=later, cars=dropped, state=state)
+    assert result.status.cars["car"].energy_needed_kwh > 0  # A new target: not reached yet.
+    gone = ChargerReading(status=ChargerStatus.DISCONNECTED, power_w=0.0, reported_limit_a=16.0)
+    state, _, _ = run(cfg(), {"g": gone}, start=later, cars=dropped, state=state)
+    _, _, result = run(cfg(), {"g": charging(16)}, start=later + TEN_S, cars=dropped, state=state)
+    assert result.status.cars["car"].energy_needed_kwh > 0  # A new session starts afresh.
