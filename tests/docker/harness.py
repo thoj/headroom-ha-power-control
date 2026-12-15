@@ -222,7 +222,7 @@ class Instance:
 
     def _steps(self, path: str, result: dict[str, Any], steps: tuple[dict[str, Any], ...]) -> Any:
         for user_input in steps:
-            if result.get("type") != "form":
+            if result.get("type") not in ("form", "menu"):
                 raise AssertionError(f"expected a form before {user_input}, got {result}")
             result = self.post(f"{path}/{result['flow_id']}", user_input)
             if result.get("errors"):

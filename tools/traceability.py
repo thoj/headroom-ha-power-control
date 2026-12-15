@@ -122,8 +122,13 @@ STEP_SCOPE: dict[int, set[str]] = {
         "S11",
     },
     # Step 3: the Home Assistant layer, tested inside Home Assistant (tests/homeassistant)
-    # and the status card in Node (tests/card).
+    # and the status card in Node (tests/card), with the charger types (G1 to G5).
     3: {
+        "G1",
+        "G2",
+        "G3",
+        "G4",
+        "G5",
         "E1",
         "E2",
         "E3",

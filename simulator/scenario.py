@@ -6,6 +6,7 @@ Full ISO times are also accepted.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta
 from pathlib import Path
@@ -59,6 +60,11 @@ class ChargerSpec:
     # Limits only: when another service, such as Tibber, lets the car charge (O1). None
     # means it always does.
     service_windows: tuple[tuple[datetime, datetime], ...] | None = None
+    # G1: "easee", or "generic" for a number entity with an optional charging switch.
+    charger_type: str = "easee"
+    charge_switch: bool = True  # Generic: a switch pauses it.
+    number_min_a: int = 6  # Generic: the number's minimum; 0 lets a 0 A limit stop it.
+    reports_status: bool = True  # Generic: a status entity, or only the power drawn.
 
 
 @dataclass(frozen=True)
@@ -325,6 +331,10 @@ def scenario_from_dict(data: dict[str, Any]) -> Scenario:
             service_windows=(
                 _windows(c["service_windows"], start, tz) if "service_windows" in c else None
             ),
+            charger_type=str(c.get("type", "easee")),
+            charge_switch=bool(c.get("charge_switch", True)),
+            number_min_a=int(c.get("number_min_a", 6)),
+            reports_status=bool(c.get("reports_status", True)),
         )
         for i, c in enumerate(data.get("chargers", []))
     )
@@ -412,3 +422,8 @@ def load_scenario(path: Path) -> Scenario:
     if "replay" in data:  # The history file is found next to the scenario file.
         data["replay"] = {**data["replay"], "file": str(path.parent / data["replay"]["file"])}
     return scenario_from_dict(data)
+
+
+def slug(name: str) -> str:
+    """A name as an id: "Høyre lader" is "h_yre_lader"."""
+    return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")

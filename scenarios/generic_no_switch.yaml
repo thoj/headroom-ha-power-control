@@ -1,0 +1,26 @@
+# A generic charger with only a number entity whose minimum is 6 A: it cannot be stopped.
+# During a 5.5 kW peak it holds 6 A, the house is over budget with nothing more to cut,
+# and the user is told once. After the peak the limit rises again. Its status comes only
+# from the power it draws. Covers G3, G4, G5.
+name: generic charger that cannot stop
+start: "2026-01-15T17:00:00"
+end: "20:00"
+hour_budget_kwh: 5
+house_base_w: 1000
+chargers:
+  - name: garage
+    type: generic
+    charge_switch: false
+    reports_status: false
+    car: {capacity_kwh: 75, charge: 20, target: 90}
+events:
+  - at: "17:30"
+    house_load_w: 4500
+    for_minutes: 20
+expect:
+  max_pauses: 0
+  nothing_left_notified: true
+  current_at:
+    - {at: "17:40", charger: garage, at_least: 6}
+    - {at: "17:40", charger: garage, at_most: 6}
+    - {at: "19:00", charger: garage, at_least: 7}

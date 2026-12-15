@@ -25,10 +25,15 @@ from homeassistant.data_entry_flow import section
 from homeassistant.helpers import selector as sel
 
 from . import readers
+from .chargers.base import ChargerDriver
+from .chargers.registry import DRIVERS, driver_for
 from .config import Item, budget_config, control_config, next_number
 from .const import (
     BUDGET_DYNAMIC,
     BUDGET_STATIC,
+    CHARGER_EASEE,
+    CHARGER_GENERIC,
+    CHARGER_TYPES,
     CONF_ADVANCED,
     CONF_ASSUMED_SOC,
     CONF_AT_RISK_FIRST,
@@ -36,8 +41,8 @@ from .const import (
     CONF_CAPACITY,
     CONF_CAR,
     CONF_CEILING,
+    CONF_CHARGER_TYPE,
     CONF_CONTROL_MODE,
-    CONF_DEVICE,
     CONF_DRY_RUN,
     CONF_EFFICIENCY,
     CONF_ENTITY,
@@ -68,7 +73,6 @@ from .const import (
     CONF_SHED_AFTER_PAUSE,
     CONF_SHED_ORDER,
     CONF_SOC,
-    CONF_STATUS,
     CONF_TARGET,
     CONF_TARIFF_STEPS,
     CONF_THRESHOLD,
@@ -81,7 +85,6 @@ from .const import (
     DOMAIN,
     ENERGY_UNITS,
     NO_CAR,
-    PHASE_MODES,
     POWER_UNITS,
     SUBENTRY_CAR,
     SUBENTRY_CHARGER,
@@ -90,66 +93,12 @@ from .const import (
     VOLTAGES,
 )
 from .core.const import MAX_HOUR_IMPORT_KWH
-from .devices import charger_entities, device_sensors, is_easee_charger
-from .easee import DOMAIN as EASEE_DOMAIN
+from .form import entity_picker, number_field, select_field, unit_ok
 
 MAX_PEAKS = 3
 
 
-# ---------------------------------------------------------------- selectors
-
-
-def _number(
-    low: float, high: float, step: float = 1, unit: str | None = None, box: bool = True
-) -> sel.NumberSelector:
-    config = sel.NumberSelectorConfig(min=low, max=high, step=step)
-    if unit:
-        config["unit_of_measurement"] = unit
-    if box:
-        config["mode"] = sel.NumberSelectorMode.BOX
-    return sel.NumberSelector(config)
-
-
-def _select(options: list[str] | list[sel.SelectOptionDict], key: str | None) -> sel.SelectSelector:
-    config = sel.SelectSelectorConfig(options=options, mode=sel.SelectSelectorMode.DROPDOWN)
-    if key:
-        config["translation_key"] = key
-    return sel.SelectSelector(config)
-
-
-def _sensors_with_unit(hass: HomeAssistant, units: Mapping[str, float]) -> list[str]:
-    return sorted(
-        s.entity_id
-        for s in hass.states.async_all("sensor")
-        if s.attributes.get("unit_of_measurement") in units
-    )
-
-
-def _entity_picker(
-    hass: HomeAssistant,
-    units: Mapping[str, float] | None = None,
-    device_class: str | None = None,
-    domain: str = "sensor",
-    multiple: bool = False,
-) -> sel.EntitySelector:
-    """A picker that offers only entities that fit (E3).
-
-    A device class filter alone hides sensors with the right unit but no device class (the
-    probe found such sensors), so the offer is every sensor whose unit fits, when there is any.
-    """
-    config = sel.EntitySelectorConfig(domain=domain, multiple=multiple)
-    if units is not None and (fitting := _sensors_with_unit(hass, units)):
-        config["include_entities"] = fitting
-    elif device_class is not None:
-        config["device_class"] = device_class
-    return sel.EntitySelector(config)
-
-
-def _unit_ok(hass: HomeAssistant, entity_id: str | None, units: Mapping[str, float]) -> bool:
-    if not entity_id:
-        return True
-    state = hass.states.get(entity_id)
-    return state is not None and state.attributes.get("unit_of_measurement") in units
+# ---------------------------------------------------------------- helpers
 
 
 def _notify_targets(hass: HomeAssistant) -> list[str]:
@@ -166,18 +115,18 @@ def _clean(user_input: Mapping[str, Any]) -> dict[str, Any]:
 
 def _settings_schema(hass: HomeAssistant, options: bool) -> vol.Schema:
     fields: dict[Any, Any] = {
-        vol.Required(CONF_POWER): _entity_picker(hass, POWER_UNITS, "power"),
-        vol.Optional(CONF_HOUR): _entity_picker(hass, ENERGY_UNITS, "energy"),
-        vol.Optional(CONF_THRESHOLD): _entity_picker(hass, ENERGY_UNITS, "energy"),
-        vol.Optional(CONF_PEAKS): _entity_picker(hass, ENERGY_UNITS, "energy", multiple=True),
-        vol.Required(CONF_BUDGET_MODE, default=BUDGET_STATIC): _select(
+        vol.Required(CONF_POWER): entity_picker(hass, POWER_UNITS, "power"),
+        vol.Optional(CONF_HOUR): entity_picker(hass, ENERGY_UNITS, "energy"),
+        vol.Optional(CONF_THRESHOLD): entity_picker(hass, ENERGY_UNITS, "energy"),
+        vol.Optional(CONF_PEAKS): entity_picker(hass, ENERGY_UNITS, "energy", multiple=True),
+        vol.Required(CONF_BUDGET_MODE, default=BUDGET_STATIC): select_field(
             [BUDGET_STATIC, BUDGET_DYNAMIC], CONF_BUDGET_MODE
         ),
         # No default: the user always enters the hour budget (decided 2026-12-14).
-        vol.Required(CONF_HOUR_BUDGET): _number(0.5, 100, 0.1, "kWh"),
-        vol.Required(CONF_MARGIN, default=0.3): _number(0, 5, 0.1, "kWh"),
+        vol.Required(CONF_HOUR_BUDGET): number_field(0.5, 100, 0.1, "kWh"),
+        vol.Required(CONF_MARGIN, default=0.3): number_field(0, 5, 0.1, "kWh"),
         vol.Required(CONF_TARIFF_STEPS, default=DEFAULT_TARIFF_STEPS_TEXT): sel.TextSelector(),
-        vol.Optional(CONF_CEILING): _number(0.5, 100, 0.1, "kWh"),
+        vol.Optional(CONF_CEILING): number_field(0.5, 100, 0.1, "kWh"),
         vol.Optional(CONF_NOTIFY): sel.SelectSelector(
             sel.SelectSelectorConfig(
                 options=_notify_targets(hass),
@@ -192,14 +141,14 @@ def _settings_schema(hass: HomeAssistant, options: bool) -> vol.Schema:
             vol.Required(CONF_SHED_AFTER_PAUSE, default=False): sel.BooleanSelector(),
             vol.Required(CONF_AT_RISK_FIRST, default=True): sel.BooleanSelector(),
             vol.Required(CONF_SAFETY_NET, default=True): sel.BooleanSelector(),
-            vol.Optional(CONF_OFFLINE_LIMIT): _number(6, 32, 1, "A"),
+            vol.Optional(CONF_OFFLINE_LIMIT): number_field(6, 32, 1, "A"),
         }
         # N9: a short window for tests against a real instance, folded away from everyone
         # else. A section, since Home Assistant drops show_advanced_options in 2027.6.
         fields[vol.Optional(CONF_ADVANCED)] = section(
             vol.Schema(
                 {
-                    vol.Required(CONF_WINDOW_MIN, default=DEFAULT_WINDOW_MIN): _number(
+                    vol.Required(CONF_WINDOW_MIN, default=DEFAULT_WINDOW_MIN): number_field(
                         1, 1440, 1, "min"
                     )
                 }
@@ -212,10 +161,10 @@ def _settings_schema(hass: HomeAssistant, options: bool) -> vol.Schema:
 def _check_settings(hass: HomeAssistant, settings: Mapping[str, Any]) -> tuple[dict[str, str], str]:
     """Errors per field, and the core's message for the "invalid" error."""
     errors: dict[str, str] = {}
-    if not _unit_ok(hass, settings.get(CONF_POWER), POWER_UNITS):
+    if not unit_ok(hass, settings.get(CONF_POWER), POWER_UNITS):
         errors[CONF_POWER] = "bad_power_unit"
     for key in (CONF_HOUR, CONF_THRESHOLD):
-        if not _unit_ok(hass, settings.get(key), ENERGY_UNITS):
+        if not unit_ok(hass, settings.get(key), ENERGY_UNITS):
             errors[key] = "bad_energy_unit"
     if CONF_HOUR not in errors and (hour := settings.get(CONF_HOUR)):
         value = readers.number(hass.states.get(hour), ENERGY_UNITS)
@@ -224,7 +173,7 @@ def _check_settings(hass: HomeAssistant, settings: Mapping[str, Any]) -> tuple[d
     peaks = settings.get(CONF_PEAKS) or []
     if len(peaks) > MAX_PEAKS:
         errors[CONF_PEAKS] = "too_many_peaks"
-    elif not all(_unit_ok(hass, p, ENERGY_UNITS) for p in peaks):
+    elif not all(unit_ok(hass, p, ENERGY_UNITS) for p in peaks):
         errors[CONF_PEAKS] = "bad_energy_unit"
     message = ""
     if not errors:
@@ -391,18 +340,18 @@ class CarFlow(_ItemFlow):
         return vol.Schema(
             {
                 vol.Required(CONF_NAME): sel.TextSelector(),
-                vol.Required(CONF_CAPACITY): _number(1, 250, 0.1, "kWh"),
-                vol.Optional(CONF_SOC): _entity_picker(self.hass, {"%": 1.0}, "battery"),
-                vol.Required(CONF_ASSUMED_SOC, default=40): _number(0, 100, 1, "%"),
-                vol.Required(CONF_TARGET, default=80): _number(50, 100, 1, "%"),
+                vol.Required(CONF_CAPACITY): number_field(1, 250, 0.1, "kWh"),
+                vol.Optional(CONF_SOC): entity_picker(self.hass, {"%": 1.0}, "battery"),
+                vol.Required(CONF_ASSUMED_SOC, default=40): number_field(0, 100, 1, "%"),
+                vol.Required(CONF_TARGET, default=80): number_field(50, 100, 1, "%"),
                 vol.Required(CONF_READY_BY, default="07:00:00"): sel.TimeSelector(),
-                vol.Required(CONF_EFFICIENCY, default=90): _number(70, 100, 1, "%"),
+                vol.Required(CONF_EFFICIENCY, default=90): number_field(70, 100, 1, "%"),
                 vol.Optional(CONF_NOT_BEFORE): sel.TimeSelector(),
             }
         )
 
     def _check_units(self, data: Mapping[str, Any]) -> dict[str, str]:
-        return {} if _unit_ok(self.hass, data.get(CONF_SOC), {"%": 1.0}) else {CONF_SOC: "bad_soc"}
+        return {} if unit_ok(self.hass, data.get(CONF_SOC), {"%": 1.0}) else {CONF_SOC: "bad_soc"}
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
         """Add a car."""
@@ -421,9 +370,9 @@ def _shed_fields(hass: HomeAssistant, entity_domain: str, order: int) -> dict[An
         vol.Required(CONF_ENTITY): sel.EntitySelector(
             sel.EntitySelectorConfig(domain=entity_domain)
         ),
-        vol.Required(CONF_RATED_W): _number(1, 50000, 1, "W"),
-        vol.Optional(CONF_ITEM_POWER): _entity_picker(hass, POWER_UNITS, "power"),
-        vol.Required(CONF_SHED_ORDER, default=order): _number(1, 99),
+        vol.Required(CONF_RATED_W): number_field(1, 50000, 1, "W"),
+        vol.Optional(CONF_ITEM_POWER): entity_picker(hass, POWER_UNITS, "power"),
+        vol.Required(CONF_SHED_ORDER, default=order): number_field(1, 99),
     }
 
 
@@ -437,14 +386,14 @@ class LoadFlow(_ItemFlow):
         return vol.Schema(
             _shed_fields(self.hass, "switch", order)
             | {
-                vol.Required(CONF_MIN_OFF, default=5): _number(0, 1440, 1, "min"),
-                vol.Required(CONF_MAX_OFF, default=60): _number(0, 1440, 1, "min"),
-                vol.Required(CONF_MIN_ON, default=15): _number(0, 1440, 1, "min"),
+                vol.Required(CONF_MIN_OFF, default=5): number_field(0, 1440, 1, "min"),
+                vol.Required(CONF_MAX_OFF, default=60): number_field(0, 1440, 1, "min"),
+                vol.Required(CONF_MIN_ON, default=15): number_field(0, 1440, 1, "min"),
             }
         )
 
     def _check_units(self, data: Mapping[str, Any]) -> dict[str, str]:
-        ok = _unit_ok(self.hass, data.get(CONF_ITEM_POWER), POWER_UNITS)
+        ok = unit_ok(self.hass, data.get(CONF_ITEM_POWER), POWER_UNITS)
         return {} if ok else {CONF_ITEM_POWER: "bad_power_unit"}
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
@@ -468,25 +417,26 @@ class ThermostatFlow(LoadFlow):
         return vol.Schema(
             _shed_fields(self.hass, "climate", order)
             | {
-                vol.Required(CONF_TURN_DOWN, default=3): _number(1, 10, 0.5, "°C"),
-                vol.Optional(CONF_SETBACK): _number(5, 30, 0.5, "°C"),
-                vol.Required(CONF_LOWEST, default=16): _number(5, 30, 0.5, "°C"),
-                vol.Required(CONF_MAX_DOWN, default=60): _number(1, 1440, 1, "min"),
-                vol.Required(CONF_MIN_NORMAL, default=15): _number(0, 1440, 1, "min"),
+                vol.Required(CONF_TURN_DOWN, default=3): number_field(1, 10, 0.5, "°C"),
+                vol.Optional(CONF_SETBACK): number_field(5, 30, 0.5, "°C"),
+                vol.Required(CONF_LOWEST, default=16): number_field(5, 30, 0.5, "°C"),
+                vol.Required(CONF_MAX_DOWN, default=60): number_field(1, 1440, 1, "min"),
+                vol.Required(CONF_MIN_NORMAL, default=15): number_field(0, 1440, 1, "min"),
             }
         )
 
 
 class ChargerFlow(_ItemFlow):
-    """One Easee charger (C1 to C18): its settings, then its status and power entities."""
+    """One charger (C1 to C18, G1): its type first, then its settings and entities."""
 
     kind = SUBENTRY_CHARGER
 
     def __init__(self) -> None:
         super().__init__()
         self._data: dict[str, Any] = {}
+        self._driver: ChargerDriver = DRIVERS[CHARGER_EASEE]
 
-    def _settings_schema(self) -> vol.Schema:
+    def _settings_schema(self, driver: ChargerDriver) -> vol.Schema:
         entry = self._get_entry()
         cars: list[sel.SelectOptionDict] = [{"value": NO_CAR, "label": "—"}]
         cars += [
@@ -497,98 +447,101 @@ class ChargerFlow(_ItemFlow):
         return vol.Schema(
             {
                 vol.Required(CONF_NAME): sel.TextSelector(),
-                vol.Required(CONF_DEVICE): sel.DeviceSelector(
-                    sel.DeviceSelectorConfig(
-                        filter=sel.DeviceFilterSelectorConfig(integration=EASEE_DOMAIN)
-                    )
+                **driver.fields(self.hass),
+                vol.Required(CONF_PHASE_MODE, default="three"): select_field(
+                    list(driver.phase_modes), CONF_PHASE_MODE
                 ),
-                vol.Required(CONF_PHASE_MODE, default="three"): _select(
-                    list(PHASE_MODES), CONF_PHASE_MODE
-                ),
-                vol.Required(CONF_VOLTAGE, default="230"): _select(list(VOLTAGES), None),
-                vol.Required(CONF_MIN_A, default=6): _number(6, 32, 1, "A"),
-                vol.Required(CONF_MAX_A, default=16): _number(6, 32, 1, "A"),
+                vol.Required(CONF_VOLTAGE, default="230"): select_field(list(VOLTAGES), None),
+                vol.Required(CONF_MIN_A, default=6): number_field(6, 32, 1, "A"),
+                vol.Required(CONF_MAX_A, default=16): number_field(6, 32, 1, "A"),
                 vol.Required(
                     CONF_PRIORITY, default=self._next(CONF_PRIORITY, (SUBENTRY_CHARGER,))
-                ): _number(1, 99),
-                vol.Required(CONF_CAR, default=NO_CAR): _select(cars, None),
-                vol.Required(CONF_CONTROL_MODE, default="full"): _select(
+                ): number_field(1, 99),
+                vol.Required(CONF_CAR, default=NO_CAR): select_field(cars, None),
+                vol.Required(CONF_CONTROL_MODE, default="full"): select_field(
                     list(CONTROL_MODES), CONF_CONTROL_MODE
                 ),
             }
         )
 
-    def _entities_schema(self, device_id: str) -> vol.Schema:
-        sensors = device_sensors(self.hass, device_id)
-        config = sel.EntitySelectorConfig(domain="sensor")
-        if sensors:
-            config["include_entities"] = sensors
-        return vol.Schema(
-            {
-                vol.Required(CONF_STATUS): sel.EntitySelector(config),
-                vol.Required(CONF_ITEM_POWER): sel.EntitySelector(config),
-            }
-        )
-
-    def _taken(self, device_id: str, item_id: str | None) -> bool:
+    def _taken(self, key: str, value: Any, item_id: str | None) -> bool:
         return any(
-            i.type == SUBENTRY_CHARGER and i.id != item_id and i.data.get(CONF_DEVICE) == device_id
+            i.type == SUBENTRY_CHARGER and i.id != item_id and i.data.get(key) == value
             for i in _items(self._get_entry())
         )
 
-    async def _settings(self, step: str, user_input: dict[str, Any] | None) -> SubentryFlowResult:
-        item_id = self._get_reconfigure_subentry().subentry_id if step == "reconfigure" else None
+    async def _settings(
+        self, driver: ChargerDriver, step: str, user_input: dict[str, Any] | None
+    ) -> SubentryFlowResult:
+        reconfiguring = self.source == "reconfigure"
+        item_id = self._get_reconfigure_subentry().subentry_id if reconfiguring else None
         values: Mapping[str, Any] = dict(self._get_reconfigure_subentry().data) if item_id else {}
         errors: dict[str, str] = {}
         message = ""
         if user_input is not None:
-            data = _clean(user_input)
-            device_id = str(data[CONF_DEVICE])
-            if not is_easee_charger(self.hass, device_id):
-                errors[CONF_DEVICE] = "not_easee"
-            elif self._taken(device_id, item_id):
-                errors[CONF_DEVICE] = "already_added"
-            else:
+            data = _clean(user_input) | {CONF_CHARGER_TYPE: driver.key}
+            errors = driver.check(self.hass, data)
+            if not errors and self._taken(driver.identity, data[driver.identity], item_id):
+                errors[driver.identity] = "already_added"
+            if not errors:
                 errors, message = self._check(data, item_id)
             if not errors:
-                if values.get(CONF_DEVICE) == device_id:  # Same charger: keep its entities.
-                    data |= {k: values[k] for k in (CONF_STATUS, CONF_ITEM_POWER) if k in values}
-                self._data = data
-                return await self.async_step_entities()
+                if values.get(driver.identity) == data[driver.identity]:  # Keep its entities.
+                    data |= {k: values[k] for k in driver.kept if k in values}
+                self._data, self._driver = driver.finish(self.hass, data), driver
+                if driver.entities_schema(self.hass, data) is not None:
+                    return await self.async_step_entities()
+                return self._save(self._data, "reconfigure" if reconfiguring else "user")
             values = user_input
-        return self._form(step, self._settings_schema(), values, errors, message)
+        return self._form(step, self._settings_schema(driver), values, errors, message)
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
-        """Add a charger."""
-        return await self._settings("user", user_input)
+        """Add a charger: first its type."""
+        return self.async_show_menu(step_id="user", menu_options=list(CHARGER_TYPES))
+
+    async def async_step_easee(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Add an Easee charger."""
+        return await self._settings(DRIVERS[CHARGER_EASEE], "easee", user_input)
+
+    async def async_step_generic(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Add a charger that a number entity controls."""
+        return await self._settings(DRIVERS[CHARGER_GENERIC], "generic", user_input)
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
-        """Change a charger."""
-        return await self._settings("reconfigure", user_input)
+        """Change a charger, in the form of its type."""
+        if driver_for(self._get_reconfigure_subentry().data).key == CHARGER_GENERIC:
+            return await self.async_step_reconfigure_generic(user_input)
+        return await self._settings(DRIVERS[CHARGER_EASEE], "reconfigure", user_input)
+
+    async def async_step_reconfigure_generic(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Change a charger that a number entity controls."""
+        return await self._settings(DRIVERS[CHARGER_GENERIC], "reconfigure_generic", user_input)
 
     async def async_step_entities(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
-        """The charger's status and power entities, found from the device when possible."""
-        device_id = str(self._data[CONF_DEVICE])
+        """The charger's entities, found from its device when possible (Easee)."""
+        driver = self._driver
         errors: dict[str, str] = {}
         if user_input is not None:
-            if not _unit_ok(self.hass, user_input[CONF_ITEM_POWER], POWER_UNITS):
-                errors[CONF_ITEM_POWER] = "bad_power_unit"
-            else:
+            errors = driver.check_entities(self.hass, user_input)
+            if not errors:
                 data = self._data | user_input
                 return self._save(data, "reconfigure" if self.source == "reconfigure" else "user")
-        roles = charger_entities(self.hass, device_id)
-        suggested = {
-            CONF_STATUS: self._data.get(CONF_STATUS, roles.get("status")),
-            CONF_ITEM_POWER: self._data.get(CONF_ITEM_POWER, roles.get("power")),
-        }
+        schema = driver.entities_schema(self.hass, self._data)
+        assert schema is not None
         return self._form(
             "entities",
-            self._entities_schema(device_id),
-            user_input or {k: v for k, v in suggested.items() if v},
+            schema,
+            user_input or driver.entities_suggested(self.hass, self._data),
             errors,
             "",
         )

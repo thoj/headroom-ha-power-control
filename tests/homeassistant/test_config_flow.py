@@ -226,10 +226,22 @@ async def _add_car(hass: HomeAssistant, entry: MockConfigEntry, name: str = "Tes
     return next(sid for sid, s in entry.subentries.items() if s.title == name)
 
 
+async def _charger_form(
+    hass: HomeAssistant, entry: MockConfigEntry, kind: str = "easee"
+) -> dict[str, Any]:
+    """G1: a new charger starts with its type."""
+    result = await _sub(hass, entry, "charger")
+    assert result["type"] is FlowResultType.MENU
+    assert result["menu_options"] == ["easee", "generic"]
+    return await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": kind}
+    )
+
+
 async def _add_charger(
     hass: HomeAssistant, entry: MockConfigEntry, device_id: str, name: str, car: str = "none"
 ) -> dict[str, Any]:
-    result = await _sub(hass, entry, "charger")
+    result = await _charger_form(hass, entry)
     return await hass.config_entries.subentries.async_configure(
         result["flow_id"], {"name": name, "device_id": device_id, "car": car}
     )
@@ -265,6 +277,7 @@ async def test_E2_a_charger_is_added_with_its_entities_found_from_the_device(
     assert charger.data["phase_mode"] == "three"
     assert charger.data["priority"] == 1
     assert charger.data["status_entity"] == "sensor.garage_status"
+    assert charger.data["charger_type"] == "easee"
 
 
 async def test_E2_a_charger_must_be_an_easee_device_and_added_once(
@@ -325,7 +338,7 @@ async def test_E2_a_minimum_above_the_maximum_is_refused_with_the_cores_words(
     hass: HomeAssistant, entry: MockConfigEntry
 ) -> None:
     device_id = add_easee_charger(hass, "Garage", "EH000001")
-    result = await _sub(hass, entry, "charger")
+    result = await _charger_form(hass, entry)
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"],
         {"name": "Garage", "device_id": device_id, "min_current_a": 20, "max_current_a": 10},

@@ -335,7 +335,7 @@ async def test_L1_T2_S11_loads_thermostats_and_notifications_become_their_action
         ),
     ]
     last = sender.log[-1]
-    assert not last.sent and last.error and "no Easee serial" in last.error
+    assert not last.sent and last.error and "no charger" in last.error
     calls.clear()
     await sender.send([TurnOffLoad(ids["Heater"], "x"), Notify("still told")], dry_run=True)
     assert calls == [

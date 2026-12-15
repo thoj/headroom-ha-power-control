@@ -1,4 +1,4 @@
-"""Translate control commands into Easee integration actions (C2 to C5).
+"""The Easee type: control commands as Easee integration actions (C2 to C5, C7).
 
 No Home Assistant imports: the simulator's stand-in charger and the Home Assistant layer
 both use this, so they send exactly the same calls.
@@ -6,10 +6,10 @@ both use this, so they send exactly the same calls.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Any
+from dataclasses import dataclass
 
-from .core.model import (
+from ..core.model import (
+    ChargerTraits,
     Command,
     PauseCharger,
     PhaseMode,
@@ -19,6 +19,7 @@ from .core.model import (
     SetCircuitLimit,
     SetCircuitOfflineLimit,
 )
+from .calls import ServiceCall
 
 DOMAIN = "easee"
 
@@ -38,14 +39,9 @@ EASEE_PHASE_MODE = {
 # C4: the integration warns against automated use of these. Headroom never calls them.
 FORBIDDEN_SERVICES = frozenset({"set_charger_max_limit", "set_circuit_max_limit"})
 
-
-@dataclass(frozen=True)
-class ServiceCall:
-    """One Home Assistant action call: ``domain.service`` with its data."""
-
-    domain: str
-    service: str
-    data: dict[str, Any] = field(default_factory=dict)
+# An Easee charger is the core's default: a resume sets its dynamic limit to 32 A (probe
+# 0.0.4) and a pause to 0 A; it has circuit limits and a phase mode setting.
+EASEE_TRAITS = ChargerTraits()
 
 
 def to_service_call(command: Command, charger_id: str) -> ServiceCall:
@@ -54,7 +50,7 @@ def to_service_call(command: Command, charger_id: str) -> ServiceCall:
     U5: the charger dynamic limit carries the control and is sent with no time to live,
     since an expired charger limit is cleared and lets the charger draw more.
     """
-    # TODO(probe): confirm whether the action wants charger_id or device_id (step 0, Q1).
+    # The charger is named by its serial in charger_id; the probe found it accepted (Q1).
     match command:
         case SetChargerLimit(current_a=current):
             return ServiceCall(
@@ -84,3 +80,16 @@ def to_service_call(command: Command, charger_id: str) -> ServiceCall:
                 {"charger_id": charger_id, "phase_mode": EASEE_PHASE_MODE[mode]},
             )
     raise TypeError(f"no Easee action for {command!r}")
+
+
+@dataclass(frozen=True)
+class EaseeActions:
+    """The write side of one Easee charger, by its serial."""
+
+    serial: str | None
+    traits: ChargerTraits = EASEE_TRAITS
+
+    def call(self, command: Command) -> ServiceCall:
+        if self.serial is None:
+            raise LookupError(f"no Easee serial for charger {getattr(command, 'charger_id', '')}")
+        return to_service_call(command, self.serial)

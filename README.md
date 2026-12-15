@@ -5,7 +5,7 @@
 Norwegian grid companies set the capacity charge from the three highest hours of the month, so
 one hour with the car, the water heater and the oven on together can cost you a month at a
 higher step. Headroom is a Home Assistant integration that watches the hour as it goes and
-steps in only when it has to. It slows Easee chargers, switches off loads you choose and turns
+steps in only when it has to. It slows chargers, switches off loads you choose and turns
 down thermostats. When the pressure is gone, it puts everything back.
 
 > **Status: being tried on a real home.** Headroom passes its tests in simulation, inside Home
@@ -41,9 +41,11 @@ Norwegian, and comes with its own dashboard card.
 - **Home Assistant 2026.10** or later.
 - **An AMS meter reader** of the amsleser.no type, with an import power sensor. Its hour,
   threshold and month peak sensors help but are optional.
-- **One or more Easee chargers** through the
+- **One or more chargers:** Easee chargers through the
   [Easee integration](https://github.com/nordicopen/easee_hass), with Easee smart charging
-  off, or the charger set to **limits only**.
+  off or the charger set to **limits only**, or any other charger whose current limit is a
+  number entity in Home Assistant. Only Easee chargers get the safety limit and phase
+  switching ([other chargers](docs/user-guide.md#other-chargers)).
 - Optional: switches for loads Headroom may turn off, such as a water heater, and climate
   entities for thermostats it may turn down.
 
@@ -64,7 +66,8 @@ every step, the entities, the card, and what to do when something goes wrong.
 - Headroom sets only the Easee **dynamic** limits. It never changes a charger's or a circuit's
   maximum limit.
 - The circuit limit is renewed every 10 minutes with a 15-minute time to live. If Headroom
-  stops sending, the circuit drops to its offline limit by itself.
+  stops sending, the circuit drops to its offline limit by itself. A charger of another make
+  has no such limit: it keeps the last current Headroom set.
 - In dry run, nothing is sent to chargers, loads or thermostats. Notifications are still sent,
   so you see what you would have been told.
 
@@ -84,16 +87,17 @@ Headroom's control logic is a pure function in `custom_components/headroom/core/
 Home Assistant imports. It is tested at five levels:
 
 1. **Unit tests** of the core.
-2. **A simulator** with a house, meter, Easee charger and car: written scenarios, plus random
+2. **A simulator** with a house, meter, chargers and cars: written scenarios, plus random
    days (100 on every push, 1,000 every night).
 3. **Home Assistant's test framework**, plus the card in Node.
-4. **A real Home Assistant in Docker**, with MQTT, a stand-in meter reader and a stand-in Easee
-   charger.
+4. **A real Home Assistant in Docker**, with MQTT, a stand-in meter reader, a stand-in Easee
+   charger and a generic charger made of helpers.
 5. **The real home.**
 
 ```
 custom_components/headroom/   the integration HACS installs
     core/                     control logic, no Home Assistant imports
+    chargers/                 one module pair per charger type: Easee and generic
     frontend/headroom-card.js the status card
 simulator/, scenarios/        the simulated home and its scenarios
 tests/unit/                   level 1

@@ -247,3 +247,19 @@ def test_O10_O11_O12_another_service_changing_the_limit_is_reported_and_logged()
 
 def test_replay_of_recorded_history_drives_the_house_load() -> None:
     _run("replay_sample")
+
+
+def test_G4_G5_a_generic_charger_stops_at_0_A_and_gets_no_circuit_commands() -> None:
+    result = _run("generic_mixed")
+    assert {c.circuit_id for _, c in result.recorder.circuit_sent} == {"charger:hoyre"}
+    to_generic = [s.command for s in result.recorder.sent if s.command.charger_id == "venstre"]
+    assert to_generic and all(type(c).__name__ == "SetChargerLimit" for c in to_generic)
+    assert 0 in [c.current_a for c in to_generic if hasattr(c, "current_a")]
+
+
+def test_G4_a_generic_charger_with_no_way_to_stop_holds_its_minimum() -> None:
+    result = _run("generic_no_switch")
+    assert not [s for s in result.recorder.sent if isinstance(s.command, PauseCharger)]
+    assert (
+        min(c.current_a for s in result.recorder.sent if hasattr(c := s.command, "current_a")) == 6
+    )

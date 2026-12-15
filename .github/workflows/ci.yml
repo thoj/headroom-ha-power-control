@@ -40,7 +40,7 @@ jobs:
           cache-dependency-path: requirements_ha_test.txt
       - run: pip install -r requirements_ha_test.txt mypy
       - name: Mypy on the Home Assistant layer
-        run: mypy custom_components/headroom/*.py
+        run: mypy custom_components/headroom/*.py custom_components/headroom/chargers/*.py
       - name: Home Assistant test framework (level 3)
         run: pytest -p no:sugar tests/homeassistant
 

@@ -4,12 +4,9 @@ from datetime import timedelta
 
 import pytest
 
+from custom_components.headroom.chargers.calls import ServiceCall
+from custom_components.headroom.chargers.easee_actions import FORBIDDEN_SERVICES, to_service_call
 from custom_components.headroom.core import PauseCharger, ResumeCharger, SetChargerLimit
-from custom_components.headroom.easee import (
-    FORBIDDEN_SERVICES,
-    ServiceCall,
-    to_service_call,
-)
 from simulator.car import SimCar
 from simulator.easee import ForbiddenActionError, SimEaseeCharger
 

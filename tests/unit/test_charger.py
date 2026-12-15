@@ -4,13 +4,10 @@ import pytest
 
 from custom_components.headroom.core.charger import (
     amps_for_power,
-    charger_watts_per_amp,
     current_limit_a,
-    phases_in_use,
-    target_current_a,
     watts_per_amp,
 )
-from custom_components.headroom.core.model import ChargerConfig, ControlMode, PhaseMode
+from custom_components.headroom.core.model import ChargerConfig, ControlMode
 
 from .helpers import garage
 
@@ -24,22 +21,10 @@ def test_C11_watts_per_amp() -> None:
         watts_per_amp(2, 230)
 
 
-def test_C11_charger_watts_follow_phase_mode_and_voltage() -> None:
-    assert charger_watts_per_amp(garage(phase_mode=PhaseMode.ONE)) == 230
-    assert charger_watts_per_amp(garage(voltage=400)) == 693
-    assert phases_in_use(garage(phase_mode=PhaseMode.SWITCHABLE)) == 3
-
-
 def test_U1_amps_round_down_to_whole_amperes() -> None:
     assert amps_for_power(3979, 398) == 9
     assert amps_for_power(3980, 398) == 10
     assert amps_for_power(-100, 398) == 0
-
-
-def test_C12_target_is_capped_at_maximum_and_never_raised_to_minimum() -> None:
-    cfg = garage(max_current_a=16)
-    assert target_current_a(20_000, cfg) == 16
-    assert target_current_a(398 * 4, cfg) == 4  # Below the minimum: the caller pauses.
 
 
 def test_current_limit_without_a_reported_limit_is_hardware_maximum() -> None:

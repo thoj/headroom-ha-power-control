@@ -29,7 +29,7 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from custom_components.headroom.easee import ServiceCall as EaseeCall
+from custom_components.headroom.chargers.calls import ServiceCall as EaseeCall
 
 from .sim.car import SimCar
 from .sim.circuit import SimCircuit

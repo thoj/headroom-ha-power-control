@@ -33,8 +33,6 @@ FOREIGN_CHANGE_PERIOD = timedelta(hours=1)
 # and how many changes by others are kept per charger.
 OWN_CHANGE_WINDOW = timedelta(seconds=30)
 LIMIT_LOG_KEPT = 50
-# Easee resumes a charger by setting its dynamic limit to this (probe 0.0.4).
-EASEE_RESUME_A = 32
 
 # Phase switching (C8 to C10).
 PHASE_UP_HOLD = timedelta(minutes=5)  # C9: room for the 3 phase minimum this long first.

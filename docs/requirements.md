@@ -4,19 +4,19 @@ Dec 13, 2026 · @Thomas Jäger
 
 ## Purpose and scope
 
-The addon keeps the home's grid import in every clock hour under a tariff limit. It does this by throttling Easee chargers, switching off chosen loads and turning down thermostats, while still getting each car charged by its deadline. It is named Headroom and is installed through HACS as a custom integration.
+The addon keeps the home's grid import in every clock hour under a tariff limit. It does this by throttling chargers, switching off chosen loads and turning down thermostats, while still getting each car charged by its deadline. It is named Headroom and is installed through HACS as a custom integration.
 
 Version 1 supports exactly four device types:
 
 - **Meter:** an amsleser.no type AMS reader.
-- **Chargers:** one or more Easee chargers.
+- **Chargers:** one or more chargers: Easee chargers through the Easee integration, or any charger whose current is a writable number entity (G1).
 - **Loads:** any Home Assistant switch entity.
 - **Thermostats:** any Home Assistant climate entity in heating mode.
 
 Two goals shape every requirement below:
 
 - **Simple to run.** Setup happens in the Home Assistant UI with no YAML, and a working install needs only a meter, an hour budget and one charger.
-- **Easy to extend.** Meter, charger, load and thermostat each sit behind a small interface, so other brands can be added without touching the control logic.
+- **Easy to extend.** The control logic sees only readings and commands. Each charger type turns its entities into readings and the commands into actions, so another charger type is added without touching the control logic (G1).
 
 ## Terms
 
@@ -65,14 +65,17 @@ Example of the cap: the day peaks so far are 15, 3 and 3 kWh, an average of 7 an
 
 ## Chargers
 
-Each Easee charger has its own settings, and the chargers share the available headroom in priority order.
+Each charger has its own settings, and the chargers share the available headroom in priority order. Its type (G1) decides the first few settings; the rest are the same for every type.
 
 | Setting per charger | Values | Default |
 | --- | --- | --- |
-| Easee charger | Device from the Easee integration | Required |
-| Status entity | Sensor showing connected, charging, paused or done | Required |
+| Charger type | Easee or generic (G1) | Chosen first |
+| Easee charger | Device from the Easee integration (Easee type) | Required |
+| Current limit entity | `number` or `input_number` in A (generic type) | Required |
+| Charging switch | `switch` or `input_boolean`, on while charging is allowed (generic type) | None |
+| Status entity | Sensor showing connected, charging, paused or done | Required (Easee), none (generic) |
 | Power entity | Sensor in W or kW | Required |
-| Phase mode | 1 phase, 3 phase or switchable | 3 phase |
+| Phase mode | 1 phase, 3 phase or switchable (switchable: Easee only) | 3 phase |
 | Line voltage | 230 V or 400 V | 230 V |
 | Minimum current | 6–32 A | 6 A |
 | Maximum current | 6–32 A | 16 A |
@@ -81,18 +84,18 @@ Each Easee charger has its own settings, and the chargers share the available he
 | Control mode | Full control or limits only | Full control |
 
 - **C1 (must)** The addon handles one or more chargers. Chargers are added and removed in the UI without a restart.
-- **C2 (must)** The addon controls a charger only through the actions of the Easee integration ([easee\_hass](https://github.com/nordicopen/easee_hass)).
-- **C3 (must)** The current for one charger is set with `easee.set_charger_dynamic_limit`.
+- **C2 (must)** The addon controls an Easee charger only through the actions of the Easee integration ([easee\_hass](https://github.com/nordicopen/easee_hass)).
+- **C3 (must)** The current for an Easee charger is set with `easee.set_charger_dynamic_limit`.
 - **C4 (must)** The addon never calls `easee.set_charger_max_limit` or `easee.set_circuit_max_limit`. The integration labels both with a caution against automated use.
-- **C5 (must)** Pause and resume are sent with `easee.action_command`.
+- **C5 (must)** An Easee charger is paused and resumed with `easee.action_command`.
   - Easee pauses by setting the charger dynamic limit to 0 A, and resumes by setting it to 32 A, not to the value it had (probe 0.0.4, 2026-12-14). A limit sent before the resume is overwritten, but one sent straight after it holds: the reported limit showed 32 A for 0.07 s and then the addon's value, which stayed (probe 0.0.6, 2026-12-14). So the addon sends the resume and then its limit in the same step, as a reduction that goes out at once (U3). If the charger still reports 32 A at the next step, the limit goes again, also at once. Right after a resume the reported limit can read 32 A while the charger already holds the addon's value. After a pause or resume the limit last sent no longer stands, so sending it again is not a resend (U4), and the addon's own pauses and resumes are not counted as another service changing the limit (O11).
 - **C6 (must)** Each charger has its own phase mode: 1 phase, 3 phase or switchable. The same car is assumed to use the same charger every time, so a car that cannot charge on 3 phases gets a charger set to 1 phase.
-- **C7 (must)** The addon sets the phase mode once, at setup, with `easee.set_charger_phase_mode`. It does not change the phase mode afterwards.
+- **C7 (must)** The addon sets an Easee charger's phase mode once, at setup, with `easee.set_charger_phase_mode`. It does not change the phase mode afterwards.
 - **C8 (must)** A switchable charger is moved between 1 and 3 phases through the circuit dynamic limit. Setting phase 3 to 0 A stops 3 phase charging ([Easee docs](https://developer.easee.com/docs/load-balancing)). The charger runs on 3 phases while there is room for its minimum current on 3 phases, and drops to 1 phase before it is paused. The circuit limit acts on every charger on the circuit, so a circuit switches as one: it drops to 1 phase only when none of its chargers keeps its minimum on 3 phases, and all chargers on a circuit must be switchable, or none.
 - **C9 (must)** A switchable charger returns to 3 phases only after headroom has covered its 3 phase minimum for 5 minutes.
 - **C10 (must)** A charger changes phase at most once every 10 minutes. This limits the addon's own switching. Turning the master switch off or excluding a charger lets go of its circuit at once, back on 3 phases (K8, C18); after control is taken back, the next switch keeps the 10 minutes.
 - **C11 (must)** Power per ampere follows the phase mode in use and the voltage setting: 230 W for 1 phase, 398 W for 3 phase at 230 V, and 693 W for 3 phase at 400 V. Where the charger reports its current, power against current shows the phases really in use, so a car that charges on 1 phase only counts 230 W per ampere even at a 3 phase charger.
-- **C12 (must)** A charger is never set below its minimum current, which is 6 A unless the user raises it. When less is available, the charger is paused.
+- **C12 (must)** A charger is never set below its minimum current, which is 6 A unless the user raises it. When less is available, the charger is paused, or stopped as G4 sets out for one that cannot be paused.
 - **C13 (must)** Headroom goes to the highest-priority charger that has a car needing energy, up to its maximum. What is left goes to the next one. Every charger that runs keeps its minimum first, so a lower-priority charger is paused only when even the higher-priority ones are down to their minimum, as the control order below sets out.
 - **C14 (must)** When load must come down, the lowest-priority charger is reduced first.
 - **C15 (must)** Chargers with equal priority split the headroom evenly.
@@ -104,6 +107,14 @@ Each Easee charger has its own settings, and the chargers share the available he
 - **C19 (should)** The addon warns when Easee's smart charging or a charge plan is active on a managed charger. It offers to turn smart charging off with `easee.smart_charging`.
 - **C20 (should)** At setup the addon offers to set a safe fallback current with `easee.set_circuit_offline_limit`. The charger uses it when it loses contact.
 - **C21 (must)** Chargers on one Easee circuit together get no more than the circuit's rated current, since Easee clamps them to it and the rest of the headroom would go unused.
+
+## Charger types
+
+- **G1 (must)** Each charger has a type, chosen when it is added: Easee, or generic. The type decides how the charger is read and controlled and what it can do; the control logic is the same for every type. A charger added before types existed is an Easee charger, with no change to its settings.
+- **G2 (must)** A generic charger's current is set by writing its current limit entity, a `number` or `input_number` in A, with `set_value`. If it has a charging switch, the addon pauses it by turning the switch off and resumes it by turning it on. A pause or resume leaves the limit as it is, so a limit follows a resume only when it has to change. At setup the limit entity must report A, and the charger's minimum and maximum current must lie within its range.
+- **G3 (must)** A generic charger is read from its limit entity (the reported limit; the charger is unavailable while the entity is), its power entity and an optional status entity. A status sensor's state is matched against common words, OCPP's states among them: disconnected, charging, completed, error and the like. Any other word, and the words for a car that is plugged in, count as charging while the charger draws at least 100 W. A binary sensor is off while no car is plugged in. With no status entity the charger is charging while it draws power and connected otherwise, so the addon cannot see the cable being unplugged and a linked car's session does not end.
+- **G4 (must)** When less than a charger's minimum is available, the addon pauses it if it can: full control and a way to pause. Otherwise it sets 0 A, if a 0 A limit stops the charger (limits-only mode, or a generic charger whose limit entity goes down to 0 A), and counts the charger as paused, as in O6 and O7. A charger that can do neither holds its minimum current and counts as nothing more to reduce (control order, step 5). A charger that cannot be paused has no not-before time (S12).
+- **G5 (must)** A generic charger has no circuit limit: no safety net (U6 to U10), no offline limit (U7), no phase switching (C8) and no phase mode setting (C7). Its phase mode is 1 or 3 phase, and it is on no shared circuit. If the addon stops, the charger keeps the last limit written.
 
 ## Charger updates and loss of contact
 
@@ -331,7 +342,7 @@ Version 1 leaves these out to stay simple:
 - Charging from solar surplus, and any use of export.
 - Protecting the main fuse per phase.
 - Thermostats in cooling or automatic mode.
-- Charger brands other than Easee.
+- Charger integrations other than Easee's. Other chargers are generic chargers (G1), with no safety net and no phase switching.
 - Starting, stopping or setting limits in the car itself.
 - Home batteries.
 

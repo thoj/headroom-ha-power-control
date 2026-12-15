@@ -71,8 +71,20 @@ CONF_MIN_NORMAL: Final = "min_normal_min"
 
 NO_CAR: Final = "none"
 
+# Charger types (G1). A charger saved before types existed has no type: it is an Easee charger.
+CONF_CHARGER_TYPE: Final = "charger_type"
+CHARGER_EASEE: Final = "easee"
+CHARGER_GENERIC: Final = "generic"
+CHARGER_TYPES: Final = (CHARGER_EASEE, CHARGER_GENERIC)
+# The generic type (G2, G3): a writable number sets the current; a switch, on while charging
+# is allowed, pauses it. Whether a 0 A limit stops charging is read from the number's minimum.
+CONF_LIMIT_ENTITY: Final = "limit_entity"
+CONF_SWITCH_ENTITY: Final = "charge_switch_entity"
+CONF_ZERO_STOPS: Final = "zero_stops"
+
 # Option keys of the select fields; config.py maps them onto the core's enums.
 PHASE_MODES: Final = ("three", "one", "switchable")
+FIXED_PHASE_MODES: Final = ("three", "one")  # For a type with no circuit limit (G5)
 CONTROL_MODES: Final = ("full", "limits_only")
 VOLTAGES: Final = ("230", "400")
 

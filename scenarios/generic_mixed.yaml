@@ -1,0 +1,34 @@
+# An Easee charger and a generic one whose number goes down to 0 A, with no switch. The
+# Easee charger has priority. In a peak the generic charger stops at 0 A while the Easee
+# charger is only lowered; the generic one is lifted to 6 A after it. The Easee charger
+# keeps its safety net; the generic one gets no circuit, phase, pause or resume commands.
+# Covers G4, G5 and C14.
+name: easee and generic charger together
+start: "2026-01-15T17:00:00"
+end: "21:00"
+hour_budget_kwh: 8
+house_base_w: 1000
+chargers:
+  - name: hoyre
+    priority: 1
+    car: {capacity_kwh: 75, charge: 20, target: 90}
+  - name: venstre
+    type: generic
+    priority: 2
+    charge_switch: false
+    number_min_a: 0
+    car: {capacity_kwh: 60, charge: 30, target: 80}
+events:
+  - at: "18:00"
+    house_load_w: 3000
+    for_minutes: 30
+expect:
+  hours_over_budget: 0
+  priority_respected: true
+  sent_reason:
+    - "venstre set to 0 A"
+    - "venstre limit lifted from 0 A to 6 A"
+  current_at:
+    - {at: "18:15", charger: venstre, at_most: 0}
+    - {at: "18:15", charger: hoyre, at_least: 6}
+    - {at: "20:00", charger: venstre, at_least: 6}

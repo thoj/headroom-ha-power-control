@@ -181,7 +181,7 @@ def test_C5_the_limit_goes_straight_after_the_resume() -> None:
     assert [type(c) for c in commands] == [ResumeCharger, SetChargerLimit]
     assert commands[1].current_a == 9  # (4.7 kW - 1 kW house) / 398 W
     assert commands[1].urgent
-    assert commands[1].reason == "Garage set to 9 A after resuming, which Easee does at 32 A"
+    assert commands[1].reason == "Garage set to 9 A after resuming, which it does at 32 A"
     at = T0 + timedelta(minutes=2)
     held = step(cfg, state, readings(at, 1000 + 9 * 398, {"g": charging(9)}))
     assert limits_sent(held) == []

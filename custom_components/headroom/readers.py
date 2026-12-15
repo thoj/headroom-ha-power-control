@@ -1,64 +1,38 @@
-"""Read Home Assistant entities into the core's readings (the four interfaces, read side).
+"""Read Home Assistant entities into the core's readings (the read side).
 
 Each reader turns entity states into the core's frozen readings. Unavailable or unknown
-states never raise: the meter gives None (safe mode, K6), a charger reads as unavailable
-(K7), a load or thermostat is skipped (L9, T11).
+states never raise: the meter gives None (safe mode, K6), a load or thermostat is skipped
+(L9, T11). Each charger type reads its own charger (``chargers/``), with ``number`` from here.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant, State
-from homeassistant.helpers import device_registry as dr
 
 from .const import (
-    CONF_DEVICE,
     CONF_ENTITY,
     CONF_HOUR,
     CONF_ITEM_POWER,
     CONF_PEAKS,
     CONF_POWER,
     CONF_SOC,
-    CONF_STATUS,
     CONF_THRESHOLD,
     ENERGY_UNITS,
     POWER_UNITS,
 )
 from .core import (
     CarReading,
-    ChargerReading,
-    ChargerStatus,
     LoadReading,
     MeterReading,
     ThermostatReading,
 )
-from .devices import charger_entities as roles_of
-from .devices import charger_id_of
 
 UNUSABLE = frozenset({STATE_UNAVAILABLE, STATE_UNKNOWN, "", "none"})
-
-# easee_hass status sensor states (its translation keys). Easee has no paused status: after
-# a pause it reports awaiting_start. An error is treated like an offline charger (K7).
-EASEE_STATUS: Mapping[str, ChargerStatus] = {
-    "disconnected": ChargerStatus.DISCONNECTED,
-    "awaiting_start": ChargerStatus.CONNECTED,
-    "ready_to_charge": ChargerStatus.CONNECTED,
-    "awaiting_authorization": ChargerStatus.CONNECTED,
-    "awaiting_authentication": ChargerStatus.CONNECTED,
-    "deauthenticating": ChargerStatus.CONNECTED,
-    "charging": ChargerStatus.CHARGING,
-    "completed": ChargerStatus.DONE,
-    "error": ChargerStatus.UNAVAILABLE,
-}
-
-# Attributes of easee_hass's status sensor that name the charger's circuit (probe 0.0.3).
-ATTR_CIRCUIT_ID = "circuit_id"
-ATTR_CIRCUIT_RATING = "circuit_ratedCurrent"
 
 
 def number(state: State | None, units: Mapping[str, float] | None = None) -> float | None:
@@ -73,20 +47,6 @@ def number(state: State | None, units: Mapping[str, float] | None = None) -> flo
         return value
     factor = units.get(str(state.attributes.get("unit_of_measurement", "")))
     return None if factor is None else value * factor
-
-
-@dataclass
-class ChargerEntities:
-    """The entities of one charger: picked in setup, the rest found from its device."""
-
-    serial: str | None
-    status: str
-    power: str
-    roles: dict[str, str] = field(default_factory=dict)
-
-    def get(self, hass: HomeAssistant, role: str) -> State | None:
-        entity_id = self.roles.get(role)
-        return hass.states.get(entity_id) if entity_id else None
 
 
 def read_meter(hass: HomeAssistant, settings: Mapping[str, Any]) -> MeterReading | None:
@@ -111,37 +71,6 @@ def read_meter(hass: HomeAssistant, settings: Mapping[str, Any]) -> MeterReading
 
 def _optional(hass: HomeAssistant, entity_id: str | None) -> float | None:
     return number(hass.states.get(entity_id), ENERGY_UNITS) if entity_id else None
-
-
-def read_charger(hass: HomeAssistant, entities: ChargerEntities) -> ChargerReading:
-    """One charger. Unknown status values count as connected; unusable as unavailable."""
-    status_state = hass.states.get(entities.status)
-    online_state = entities.get(hass, "online")
-    online = online_state is None or online_state.state != "off"
-    if status_state is None or status_state.state in UNUSABLE or not online:
-        return ChargerReading(status=ChargerStatus.UNAVAILABLE, online=False)
-    status = EASEE_STATUS.get(status_state.state.lower(), ChargerStatus.CONNECTED)
-    return ChargerReading(
-        status=status,
-        power_w=number(hass.states.get(entities.power), POWER_UNITS) or 0.0,
-        reported_limit_a=number(entities.get(hass, "dynamic_limit")),
-        online=status is not ChargerStatus.UNAVAILABLE,
-        session_energy_kwh=number(entities.get(hass, "session_energy"), ENERGY_UNITS),
-        current_a=number(entities.get(hass, "current")),
-    )
-
-
-def charger_circuit(hass: HomeAssistant, entities: ChargerEntities) -> tuple[str, float] | None:
-    """The charger's circuit id and rating from its status attributes, when it gives them."""
-    state = hass.states.get(entities.status)
-    if state is None:
-        return None
-    circuit = state.attributes.get(ATTR_CIRCUIT_ID)
-    rating = state.attributes.get(ATTR_CIRCUIT_RATING)
-    try:
-        return (str(circuit), float(rating)) if circuit is not None and rating else None
-    except (TypeError, ValueError):
-        return None
 
 
 def read_car(
@@ -192,14 +121,3 @@ def _float(value: Any) -> float | None:
         return None if value is None else float(value)
     except (TypeError, ValueError):
         return None
-
-
-def charger_entities(hass: HomeAssistant, data: Mapping[str, Any]) -> ChargerEntities:
-    """Resolve one charger subentry's entities."""
-    device_id = str(data[CONF_DEVICE])
-    return ChargerEntities(
-        serial=charger_id_of(dr.async_get(hass).async_get(device_id)),
-        status=str(data[CONF_STATUS]),
-        power=str(data[CONF_ITEM_POWER]),
-        roles=roles_of(hass, device_id),
-    )

@@ -10,13 +10,12 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime, timedelta, tzinfo
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 
 from .allocate import AT_RISK_GROUP, Block, Claim, share
 from .budget import (
     allowed_power_w,
-    energy_kwh,
     headroom_kwh,
     house_load_w,
     projected_use_kwh,
@@ -24,13 +23,6 @@ from .budget import (
     window_start,
 )
 from .car import (
-    assumed_soc,
-    charging_starts,
-    deadline_status,
-    energy_needed_kwh,
-    finish_at,
-    next_at_or_after,
-    real_soc,
     window_open,
 )
 from .charger import current_limit_a, watts_per_amp
@@ -43,26 +35,15 @@ from .circuit import (
     phases_seen,
 )
 from .const import (
-    DEADLINE_CHECK,
-    EASEE_RESUME_A,
-    FOREIGN_CHANGE_PERIOD,
-    FOREIGN_CHANGES,
-    LIMIT_LOG_KEPT,
-    MAX_HOUR_IMPORT_KWH,
-    MAX_HOURLY_TOTALS,
     MAX_RESENDS,
     NOT_DRAWING_W,
-    OWN_CHANGE_WINDOW,
     PHASE_CHANGE_GAP,
     PHASE_UP_HOLD,
-    TARGET_HYSTERESIS_PCT,
     UNDER_DRAW_AFTER,
     UNDER_DRAW_TOLERANCE_A,
 )
 from .limiter import differs_from_reported, interval_elapsed, may_send
 from .model import (
-    CarConfig,
-    CarReading,
     CarView,
     ChargerConfig,
     ChargerReading,
@@ -71,9 +52,6 @@ from .model import (
     Command,
     ControlConfig,
     ControlMode,
-    DeadlineStatus,
-    MeterReading,
-    MonthBudget,
     Notify,
     PauseCharger,
     Readings,
@@ -82,29 +60,17 @@ from .model import (
     SetCircuitLimit,
     SetThermostat,
     Status,
+    Stop,
     TurnOffLoad,
 )
-from .month import add_window_total, month_budget, month_key
+from .others import log_limit_changes, note_commands, notice_other_service
+from .plan import GROUP_AT_RISK, GROUP_CHARGE_NOW, GROUP_NORMAL, Context, Plan, circuit_cap_a
+from .sessions import idle_car, update_car
 from .shed import Item, classify, may_restore, restore, shed
-from .state import CarState, ChargerState, ControlState, LimitChange
-
-# The meter reader's own hour counter may reset well after the clock hour: the amsleser.no
-# reader on the probe home resets about 42 s late. After the controller itself sees a
-# window roll over, it trusts the counter only once the counter has reset or its value
-# fits a fresh window, however long that takes; until then it uses integrated power (M6).
-# When the controller starts in the middle of a window, no stale value is expected, so the
-# counter is trusted once this long has passed since the window began.
-METER_START_GRACE = timedelta(seconds=120)
-METER_FRESH_TOLERANCE_KWH = 0.05
-# A gap between steps longer than this across a window boundary counts as a fresh start.
-CONTINUOUS_GAP = timedelta(minutes=5)
+from .state import ChargerState, ControlState
+from .window import advance_window, energy_so_far, update_month
 
 _ACTIVE = (ChargerStatus.CHARGING, ChargerStatus.CONNECTED)
-
-# Deadline groups, best first (S10). A car whose real charge is at target needs nothing
-# and gets what is left over.
-_GROUP_AT_RISK, _GROUP_NORMAL, _GROUP_SATISFIED = 0, 1, 2
-_GROUP_CHARGE_NOW = -1  # C18: ahead even of at-risk cars.
 
 
 @dataclass(frozen=True)
@@ -114,51 +80,6 @@ class StepResult:
     state: ControlState
     commands: tuple[Command, ...]
     status: Status
-
-
-@dataclass(frozen=True)
-class _Context:
-    """Figures shared by every charger decision in one step."""
-
-    config: ControlConfig
-    now: datetime
-    projected_kwh: float
-    headroom_kwh: float
-    left: timedelta
-    safe_mode: bool
-    budget_kwh: float
-    excluded: frozenset[str] = frozenset()  # C18
-    circuit_used_a: dict[str, float] = field(default_factory=dict)  # By excluded chargers.
-
-    @property
-    def over_budget(self) -> bool:
-        return self.headroom_kwh < 0
-
-    @property
-    def in_tail(self) -> bool:
-        """K5: the last minutes of the window, when no current is raised."""
-        return self.left <= self.config.no_raise_tail
-
-    def against_budget(self) -> str:
-        budget = self.budget_kwh
-        return f"projected {self.projected_kwh:.1f} kWh against a budget of {budget:.1f}"
-
-
-@dataclass
-class _Plan:
-    """One charger in this step: what it reads, what it may claim and what it holds."""
-
-    charger: ChargerConfig
-    reading: ChargerReading
-    cs: ChargerState
-    order: int
-    w_per_a: float
-    group: int = _GROUP_NORMAL
-    claim: Claim | None = None
-    target_a: int = 0
-    held_a: float = 0.0  # Counted against the budget after this step's decisions.
-    view: str = "idle"
-    extra: dict[str, object] = field(default_factory=dict)
 
 
 def step(config: ControlConfig, state: ControlState, readings: Readings) -> StepResult:
@@ -181,9 +102,9 @@ def step(config: ControlConfig, state: ControlState, readings: Readings) -> Step
     safe_mode = meter is None or now - meter.updated_at > config.meter_timeout
     power_w = meter.power_w if meter is not None else (st.last_power_w or 0.0)
 
-    _advance_window(st, now, start, window, local_now.tzinfo)
-    month = _month(config, st, meter, local_now, start, prev_step)
-    energy = _energy_so_far(st, meter, now, start)
+    advance_window(st, now, start, window, local_now.tzinfo)
+    month = update_month(config, st, meter, local_now, start, prev_step)
+    energy = energy_so_far(st, meter, now, start)
     st.last_step_at = now
     st.last_power_w = power_w
     st.safe_mode = safe_mode
@@ -203,7 +124,7 @@ def step(config: ControlConfig, state: ControlState, readings: Readings) -> Step
         and c.id not in excluded
         and st.enabled
     }
-    _log_limit_changes(config, st, readings, managed, now)
+    log_limit_changes(config, st, readings, managed, now)
     commands: list[Command] = []
     items = classify(
         config, st, readings.loads, readings.thermostats, now, start + window, commands
@@ -224,17 +145,17 @@ def step(config: ControlConfig, state: ControlState, readings: Readings) -> Step
         if charger.id in excluded and charger.circuit_id is not None and reading is not None:
             used = reading.power_w / _w_per_a(st, charger)
             used_a[charger.circuit_id] = used_a.get(charger.circuit_id, 0.0) + used
-    ctx = _Context(
+    ctx = Context(
         config, now, projected, headroom, left, safe_mode, month.budget_kwh, excluded, used_a
     )
     cars: dict[str, CarView] = {}
-    plans: list[_Plan] = []
+    plans: list[Plan] = []
     nothing_left = False
 
     if not st.enabled:  # K8: let go of everything; keep counting the hours.
         _let_go(config, st, readings, items, now, commands, "Master switch off", config.chargers)
         for car in config.cars:
-            cars[car.id] = _idle_car(car, st.car(car.id))
+            cars[car.id] = idle_car(car, st.car(car.id))
     else:
         _watch_restarts(config, st, readings, now)
         if excluded:
@@ -257,7 +178,7 @@ def step(config: ControlConfig, state: ControlState, readings: Readings) -> Step
         st.nothing_left_window = start
         commands.append(Notify(f"Nothing more can be reduced: {ctx.against_budget()}"))
 
-    _note_commands(st, commands, now)
+    note_commands(config, st, commands, now)
     reasons = [c.reason for c in commands if not isinstance(c, Notify)]
     if reasons:
         st.last_reason = reasons[-1]
@@ -293,9 +214,9 @@ def _view(st: ControlState, charger: ChargerConfig, state: str, allocated_a: int
 
 
 def _control(
-    ctx: _Context,
+    ctx: Context,
     st: ControlState,
-    plans: list[_Plan],
+    plans: list[Plan],
     cars: dict[str, CarView],
     managed: dict[str, ChargerReading],
     items: list[Item],
@@ -317,292 +238,36 @@ def _control(
         on_three = st.circuit(circuit_id_of(charger)).phases == 3
         if seen is not None and reading.status is ChargerStatus.CHARGING and on_three:
             cs.phases_seen = seen  # On a circuit held to 1 phase it shows nothing of the car.
-        plan = _Plan(charger, reading, cs, order, _w_per_a(st, charger))
+        plan = Plan(charger, reading, cs, order, _w_per_a(st, charger))
         if charger.car_id is not None:
             car = config.car(charger.car_id)
-            view, group, notice = _update_car(
+            view, group, notice = update_car(
                 car, st.car(car.id), readings.cars.get(car.id), plan, ctx, local_now, prev_step
             )
             cars[car.id] = view
-            plan.group = (
-                group if config.at_risk_first or group != _GROUP_AT_RISK else (_GROUP_NORMAL)
-            )
+            plan.group = group if config.at_risk_first or group != GROUP_AT_RISK else (GROUP_NORMAL)
             if notice is not None:
                 commands.append(notice)
         if cs.charge_now and charger.control_mode is ControlMode.FULL:
-            plan.group = _GROUP_CHARGE_NOW  # C18; not in limits-only mode (O8).
+            plan.group = GROUP_CHARGE_NOW  # C18; not in limits-only mode (O8).
         plans.append(plan)
 
     for car in config.cars:  # Cars at no online charger.
         if car.id not in cars:
-            cars[car.id] = _idle_car(car, st.car(car.id))
+            cars[car.id] = idle_car(car, st.car(car.id))
 
     nothing_left = _decide(ctx, st, plans, items, available_w, local_now, commands)
     _safety_net(config, st, managed, now, commands)
     return nothing_left
 
 
-# ---------------------------------------------------------------- month and budget
-
-
-def _month(
-    config: ControlConfig,
-    st: ControlState,
-    meter: MeterReading | None,
-    local_now: datetime,
-    start: datetime,
-    prev: datetime | None,
-) -> MonthBudget:
-    """The effective budget for this step (B5 to B10), keeping track of the month."""
-    window = config.budget.window
-    now = local_now.astimezone(UTC)
-    first = local_now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    first_window = window_start(first, window)
-    key = month_key(local_now)
-    missed = prev is not None and now - prev > window
-    if st.month_key != key:
-        # Complete only if the controller ran into the month, or started in its first window.
-        ran_in = st.month_key is not None and prev is not None and not missed
-        st.month_complete = ran_in or start == first_window
-        st.month_key = key
-    elif missed:
-        st.month_complete = False  # A whole window went by unseen; a peak may be missing.
-    # The reader's month values may lag the new month, as its hour counter lags the hour.
-    use_meter = meter is not None and start != first_window
-    return month_budget(
-        config.budget,
-        {day: kwh for day, kwh in st.day_peaks if day[:7] == key},  # B10
-        local_now.date().isoformat(),
-        st.month_complete,
-        meter.month_threshold_kwh if use_meter and meter is not None else None,
-        meter.month_peaks_kwh if use_meter and meter is not None else None,
-    )
-
-
-# ---------------------------------------------------------------- energy this window
-
-
-def _advance_window(
-    st: ControlState, now: datetime, start: datetime, window: timedelta, tz: tzinfo | None
-) -> None:
-    """Add energy since the last step and roll the window over at its end (M3, B7)."""
-    prev = st.last_step_at
-    power = st.last_power_w or 0.0
-
-    if st.window_start is None:
-        st.window_start = start
-        st.integrated_kwh = 0.0
-        st.window_from_rollover = False
-    elif st.window_start != start:
-        old_end = st.window_start + window
-        if prev is not None and prev < old_end:
-            st.integrated_kwh += energy_kwh(power, old_end - prev)
-        total = st.meter_hour_max_kwh if st.meter_hour_max_kwh is not None else st.integrated_kwh
-        st.hourly_totals = (*st.hourly_totals, (st.window_start, total))[-MAX_HOURLY_TOTALS:]
-        st.day_peaks, st.peak_hour_start, st.peak_hour_kwh = add_window_total(
-            st.day_peaks, st.peak_hour_start, st.peak_hour_kwh, st.window_start, total, tz
-        )
-        carry_from = max(start, prev) if prev is not None else start
-        st.window_start = start
-        st.integrated_kwh = energy_kwh(power, now - carry_from)
-        st.meter_hour_max_kwh = None
-        st.meter_hour_trusted = False
-        st.meter_hour_offset_kwh = 0.0
-        # Only a boundary the controller ran through can leave a stale counter behind.
-        st.window_from_rollover = prev is not None and now - prev <= CONTINUOUS_GAP
-    elif prev is not None:
-        st.integrated_kwh += energy_kwh(power, now - prev)
-
-
-def _energy_so_far(
-    st: ControlState, meter: MeterReading | None, now: datetime, start: datetime
-) -> float:
-    """Energy imported this window: the meter's hour counter when trusted, else integrated."""
-    if meter is None or meter.hour_import_kwh is None:
-        return st.integrated_kwh
-    if meter.hour_import_kwh > MAX_HOUR_IMPORT_KWH:  # M2: not an hour counter.
-        st.meter_hour_trusted = False
-        return st.integrated_kwh
-
-    value = meter.hour_import_kwh
-    if not st.meter_hour_trusted:
-        reset_seen = st.last_meter_hour_kwh is not None and value < st.last_meter_hour_kwh
-        fits_fresh = value <= st.integrated_kwh + METER_FRESH_TOLERANCE_KWH
-        started_mid_window = (
-            not st.window_from_rollover and meter.updated_at - start >= METER_START_GRACE
-        )
-        if reset_seen or fits_fresh:
-            # A late reset books this window's first seconds to the previous hour. Integrated
-            # power since the window began, less what the counter has counted since its
-            # reset, puts that energy back.
-            st.meter_hour_offset_kwh = max(st.integrated_kwh - value, 0.0)
-            st.meter_hour_trusted = True
-        elif started_mid_window:
-            st.meter_hour_offset_kwh = 0.0
-            st.meter_hour_trusted = True
-    elif st.last_meter_hour_kwh is not None and value < st.last_meter_hour_kwh:
-        # The counter reset after it was trusted, for example when the controller started
-        # in the first seconds of a window. What it counted before the reset stays counted.
-        st.meter_hour_offset_kwh += st.last_meter_hour_kwh
-    st.last_meter_hour_kwh = value
-
-    if not st.meter_hour_trusted:
-        return st.integrated_kwh
-    counted = value + st.meter_hour_offset_kwh
-    st.meter_hour_max_kwh = max(st.meter_hour_max_kwh or 0.0, counted)
-    since_report = max(now - meter.updated_at, timedelta(0))
-    return counted + energy_kwh(meter.power_w, since_report)
-
-
-# ---------------------------------------------------------------- cars
-
-
-def _update_car(
-    car: CarConfig,
-    cst: CarState,
-    reading: CarReading | None,
-    plan: _Plan,
-    ctx: _Context,
-    local_now: datetime,
-    prev_step: datetime | None,
-) -> tuple[CarView, int, Notify | None]:
-    """Track one car's session, charge level and deadline (S2 to S12)."""
-    now = ctx.now
-    charger_reading = plan.reading
-    connected = charger_reading.status is not ChargerStatus.DISCONNECTED
-    if not connected:
-        if cst.connected:
-            cst.connected = False
-            cst.deadline = DeadlineStatus.NO_PLAN.value
-            cst.deadline_checked_at = None
-        return _idle_car(car, cst), _GROUP_NORMAL, None
-
-    if not cst.connected:  # S3: plug-in starts a session at the assumed charge.
-        cst.connected = True
-        cst.assumed_base_pct = car.assumed_soc_pct
-        cst.delivered_kwh = cst.powered_kwh = 0.0
-        cst.session_base_kwh = charger_reading.session_energy_kwh
-        cst.miss_notified = False
-        cst.target_reached_pct = None
-        cst.deadline_checked_at = None
-        cst.deadline = DeadlineStatus.ON_TRACK.value
-
-    # S5: energy delivered this session, from the charger's power added up over time. The
-    # session energy reading can lag by many minutes (probe, 0.0.4: none in 13 minutes of
-    # charging), so it counts only when it is higher.
-    if prev_step is not None:
-        cst.powered_kwh += energy_kwh(charger_reading.power_w, now - prev_step)
-    cst.delivered_kwh = cst.powered_kwh
-    session = charger_reading.session_energy_kwh
-    if session is not None:
-        if cst.session_base_kwh is None or session < cst.session_base_kwh:
-            cst.session_base_kwh = 0.0 if cst.session_base_kwh is not None else session
-        cst.delivered_kwh = max(cst.powered_kwh, session - cst.session_base_kwh)
-
-    # S4: a value written to the assumed entity starts again from there.
-    if (
-        reading is not None
-        and reading.assumed_set_pct is not None
-        and reading.assumed_set_at is not None
-        and (cst.assumed_set_at is None or reading.assumed_set_at > cst.assumed_set_at)
-    ):
-        _rebase(cst, reading.assumed_set_pct, session)
-        cst.assumed_set_at = reading.assumed_set_at
-
-    real = real_soc(reading, now)
-    if real is not None:  # S6: a fresh real value replaces the assumed one.
-        _rebase(cst, real, session)
-    base = cst.assumed_base_pct if cst.assumed_base_pct is not None else car.assumed_soc_pct
-    soc = real if real is not None else assumed_soc(base, cst.delivered_kwh, car)
-    # S7: the car decides when it is full. When the charger reports it done, nothing more is
-    # needed this session, whatever the assumed charge says; the charge itself is not changed.
-    done = charger_reading.status is ChargerStatus.DONE
-    # S9: a real charge that reached the target keeps it reached through a small drop, such
-    # as preheating before the car leaves. A new target or a larger drop starts again.
-    if real is not None and real >= car.target_pct:
-        cst.target_reached_pct = car.target_pct
-    elif cst.target_reached_pct != car.target_pct or (
-        real is not None and real < car.target_pct - TARGET_HYSTERESIS_PCT
-    ):
-        cst.target_reached_pct = None
-    reached = cst.target_reached_pct is not None
-    if reached and cst.deadline != DeadlineStatus.ON_TRACK.value:
-        cst.deadline_checked_at = None  # Worked out again at once, now with nothing needed.
-    needed = 0.0 if done or reached else energy_needed_kwh(soc, car)
-
-    ready_by = next_at_or_after(car.ready_by, local_now)
-    previous = DeadlineStatus(cst.deadline)
-    if done:
-        cst.deadline = DeadlineStatus.ON_TRACK.value
-        cst.deadline_checked_at = None  # Worked out at once if the car starts again.
-    elif cst.deadline_checked_at is None or now - cst.deadline_checked_at >= DEADLINE_CHECK:
-        rating = _circuit_cap_a(ctx.config, plan.charger)
-        status = deadline_status(
-            needed,
-            min_power_w=plan.charger.min_current_a * plan.w_per_a,
-            max_power_w=min(plan.charger.max_current_a, rating) * plan.w_per_a,
-            starts=charging_starts(car, local_now),
-            ready_by=ready_by,
-            previous=previous,
-        )
-        cst.deadline = status.value
-        cst.deadline_checked_at = now
-    deadline = DeadlineStatus(cst.deadline)
-
-    notice = None
-    if deadline is DeadlineStatus.WILL_MISS and not cst.miss_notified:  # S11: once.
-        cst.miss_notified = True
-        notice = Notify(
-            f"{car.name} will miss {car.target_pct:.0f} % by {car.ready_by:%H:%M}: needs "
-            f"{needed:.1f} kWh more, which {plan.charger.name} cannot deliver in time"
-        )
-
-    # S7: an assumed charge never ends a session; a real one at target, or the car itself
-    # stopping (the charger reports done), lowers the car.
-    if done or reached or (real is not None and needed <= 0):
-        group = _GROUP_SATISFIED
-    elif deadline in (DeadlineStatus.AT_RISK, DeadlineStatus.WILL_MISS):
-        group = _GROUP_AT_RISK
-    else:
-        group = _GROUP_NORMAL
-    plan.extra["car"] = car
-    view = CarView(
-        soc_pct=soc,
-        soc_is_real=real is not None,
-        energy_needed_kwh=needed,
-        finish_at=finish_at(needed, charger_reading.power_w, local_now),
-        deadline=deadline,
-        ready_by=ready_by,
-    )
-    return view, group, notice
-
-
-def _rebase(cst: CarState, soc_pct: float, session: float | None) -> None:
-    cst.assumed_base_pct = soc_pct
-    cst.delivered_kwh = cst.powered_kwh = 0.0
-    if session is not None:
-        cst.session_base_kwh = session
-
-
-def _idle_car(car: CarConfig, cst: CarState) -> CarView:
-    del car
-    return CarView(
-        soc_pct=cst.assumed_base_pct,
-        soc_is_real=False,
-        energy_needed_kwh=0.0,
-        finish_at=None,
-        deadline=DeadlineStatus.NO_PLAN,
-        ready_by=None,
-    )
-
-
 # ---------------------------------------------------------------- chargers
 
 
 def _decide_phases(
-    ctx: _Context,
+    ctx: Context,
     st: ControlState,
-    deciding: list[_Plan],
+    deciding: list[Plan],
     blocks: list[Block],
     available_w: float,
     ratings: dict[str, float],
@@ -681,11 +346,11 @@ def _decide_phases(
 
 
 def _switch(
-    ctx: _Context,
+    ctx: Context,
     st: ControlState,
     circuit: Circuit,
     phases: int,
-    members: list[_Plan],
+    members: list[Plan],
     commands: list[Command],
     reason: str,
 ) -> None:
@@ -827,7 +492,7 @@ def _let_go(
             continue
         if not interval_elapsed(cs.last_sent_at, now, config.min_update_interval):
             continue  # U2: handed back at the next step that may send.
-        if cs.paused_by_us and charger.control_mode is ControlMode.FULL:
+        if cs.paused_by_us and charger.stop is Stop.PAUSE:
             commands.append(ResumeCharger(charger.id, f"{why}: {charger.name} resumed"))
         top = charger.max_current_a
         if differs_from_reported(top, reading.reported_limit_a):
@@ -848,13 +513,6 @@ def _is_online(reading: ChargerReading) -> bool:
     return reading.online and reading.status is not ChargerStatus.UNAVAILABLE
 
 
-def _circuit_cap_a(config: ControlConfig, charger: ChargerConfig) -> int:
-    """The most current a charger can get on its circuit."""
-    if charger.circuit_id is None:
-        return charger.max_current_a
-    return math.floor(config.circuit(charger.circuit_id).rated_current_a + 1e-9)
-
-
 def _since(started: datetime | None, now: datetime, condition: bool) -> datetime | None:
     """Keep a timer running while a condition holds."""
     if not condition:
@@ -863,9 +521,9 @@ def _since(started: datetime | None, now: datetime, condition: bool) -> datetime
 
 
 def _decide(
-    ctx: _Context,
+    ctx: Context,
     st: ControlState,
-    plans: list[_Plan],
+    plans: list[Plan],
     items: list[Item],
     available_w: float,
     local_now: datetime,
@@ -877,7 +535,7 @@ def _decide(
     """
     config, now = ctx.config, ctx.now
     claims: list[Claim] = []
-    deciding: list[_Plan] = []
+    deciding: list[Plan] = []
     for plan in plans:
         charger, reading, cs = plan.charger, plan.reading, plan.cs
         if cs.paused_by_us and reading.status is ChargerStatus.CHARGING:
@@ -894,7 +552,7 @@ def _decide(
             # The charger had the addon's 0 A and another service changed it: that service
             # has taken over starting and stopping again (O6, O7).
             cs.paused_by_us, cs.paused_at = False, None
-        _notice_other_service(charger, reading, cs, now, commands)
+        notice_other_service(charger, reading, cs, now, commands)
         waiting = reading.status in (ChargerStatus.CONNECTED, ChargerStatus.DONE)
         if limits_only and reading.status is ChargerStatus.CONNECTED and not cs.paused_by_us:
             # A car can stop for a few seconds and start again by itself (Høyre's did, often,
@@ -931,9 +589,11 @@ def _decide(
             plan.view = "paused" if cs.paused_by_us else "limited"
             continue
 
-        car = plan.extra.get("car")
-        waits = not (limits_only or cs.charge_now)  # O8, C18: no not-before time for these.
-        if isinstance(car, CarConfig) and waits and not window_open(car, local_now):  # S12
+        car = plan.car
+        # O8, C18, G4: no not-before time in limits-only mode, with charge now, or for a
+        # charger that cannot be paused.
+        waits = charger.stop is Stop.PAUSE and not cs.charge_now
+        if car is not None and waits and not window_open(car, local_now):  # S12
             _reset_raise(cs)
             plan.view = "waiting"
             if not cs.paused_by_us:
@@ -958,14 +618,13 @@ def _decide(
             plan.held_a = drawing_a
             continue
 
-        max_a = min(charger.max_current_a, _circuit_cap_a(config, charger))
+        max_a = min(charger.max_current_a, circuit_cap_a(config, charger))
         under = cs.under_draw_since is not None and now - cs.under_draw_since >= UNDER_DRAW_AFTER
         counted = limit
         if under:  # C16: counted at its real draw.
             counted = min(limit, math.ceil(drawing_a - 1e-9))
             max_a = max(charger.min_current_a, min(max_a, counted))
-        plan.extra["counted_a"] = counted
-        plan.extra["limit_a"] = limit
+        plan.counted_a, plan.limit_a = counted, limit
         plan.claim = Claim(
             charger.id,
             (plan.group, charger.priority),
@@ -996,16 +655,19 @@ def _decide(
     shares, kept = share(claims, blocks, available_w, ratings, blocks_first=config.shed_after_pause)
     keep_order = sorted(deciding, key=lambda p: (p.group, p.charger.priority, p.order))
 
-    raises: list[_Plan] = []
+    raises: list[Plan] = []
     for plan in reversed(keep_order):  # C14: reductions from the lowest rank up.
         plan.target_a = shares[plan.charger.id]
-        counted = int(plan.extra["counted_a"])  # type: ignore[call-overload]
+        counted = plan.counted_a
         if plan.cs.paused_by_us:
             plan.held_a = 0.0
             raises.append(plan)
         elif plan.target_a < plan.charger.min_current_a:
             does_not_fit = f"{plan.charger.min_current_a} A does not fit, {ctx.against_budget()}"
-            if plan.charger.control_mode is ControlMode.LIMITS_ONLY:
+            if plan.charger.stop is Stop.HOLD:  # G4: it cannot stop, so it holds its minimum.
+                plan.holding, plan.target_a = True, plan.charger.min_current_a
+                plan.held_a = _reduce(ctx, plan, commands) if plan.target_a < counted else counted
+            elif plan.charger.stop is Stop.ZERO:
                 plan.held_a = _maybe_zero(ctx, plan, counted, commands, does_not_fit)  # O6
             else:
                 plan.held_a = _maybe_pause(
@@ -1040,7 +702,7 @@ def _decide(
     # The restore order: resume paused chargers, raise at-risk chargers, restore loads and
     # thermostats (the last shed first), raise the rest; with K9 loads come first.
     item_phase = -1 if config.shed_after_pause else 2
-    actions: list[tuple[tuple[int, int, int, int], _Plan | Item]] = []
+    actions: list[tuple[tuple[int, int, int, int], Plan | Item]] = []
     for plan in raises:
         phase = 0 if plan.cs.paused_by_us else 1 if plan.group <= AT_RISK_GROUP else 3
         actions.append(((phase, plan.group, plan.charger.priority, plan.order), plan))
@@ -1078,7 +740,7 @@ def _decide(
         if plan.cs.paused_by_us:
             plan.held_a = _maybe_resume(ctx, plan, min(plan.target_a, room_a), commands)
         else:
-            limit = int(plan.extra["limit_a"])  # type: ignore[call-overload]
+            limit = plan.limit_a
             reachable = min(plan.target_a, limit + room_a)
             plan.held_a = _maybe_raise(ctx, plan, reachable, limit, before, commands)
         spare_w -= (plan.held_a - before) * plan.w_per_a
@@ -1089,7 +751,8 @@ def _decide(
         if plan.cs.paused_by_us:
             plan.view = "paused"
         elif plan.view == "idle":
-            at_max = plan.target_a >= min(plan.charger.max_current_a, plan.claim.max_a)  # type: ignore[union-attr]
+            assert plan.claim is not None  # Every charger deciding this step has a claim.
+            at_max = plan.target_a >= min(plan.charger.max_current_a, plan.claim.max_a)
             plan.view = "charging" if at_max else "limited"
 
     commands.extend(late)
@@ -1098,7 +761,7 @@ def _decide(
     # (a pause or a shed just sent has not shown in the meter yet).
     reduced = any(isinstance(c, PauseCharger | TurnOffLoad | SetThermostat) for c in commands)
     reduced = reduced or any(isinstance(c, SetChargerLimit) and c.urgent for c in commands)
-    still_running = any(p.held_a > 0 for p in deciding)
+    still_running = any(p.held_a > 0 and not p.holding for p in deciding)
     still_on = any(not i.ss.shed for i in sheddable)
     return ctx.over_budget and not ctx.safe_mode and not (reduced or still_running or still_on)
 
@@ -1108,7 +771,7 @@ def _reset_raise(cs: ChargerState) -> None:
     cs.raise_floor_a = None
 
 
-def _track_raise(cs: ChargerState, ctx: _Context, target_a: int) -> int | None:
+def _track_raise(cs: ChargerState, ctx: Context, target_a: int) -> int | None:
     """K4: return the current a raise may go to, once room has lasted the hold time.
 
     The raise goes to the lowest target seen during the hold, so a brief dip in house
@@ -1123,7 +786,7 @@ def _track_raise(cs: ChargerState, ctx: _Context, target_a: int) -> int | None:
     return cs.raise_floor_a
 
 
-def _record_send(cs: ChargerState, value_a: int | None, ctx: _Context) -> None:
+def _record_send(cs: ChargerState, value_a: int | None, ctx: Context) -> None:
     """Note a limit sent, or with None a pause or resume.
 
     A pause sets the limit to 0 A and a resume to 32 A (C5), so after either the limit last
@@ -1139,7 +802,7 @@ def _record_send(cs: ChargerState, value_a: int | None, ctx: _Context) -> None:
 
 
 def _limit_allowed(
-    cs: ChargerState, ctx: _Context, value_a: int, reported: float | None, *, urgent: bool
+    cs: ChargerState, ctx: Context, value_a: int, reported: float | None, *, urgent: bool
 ) -> bool:
     if cs.last_sent_a == value_a and cs.resends >= MAX_RESENDS:
         return False  # U4: gave up re-sending; the charger keeps refusing this value.
@@ -1155,7 +818,7 @@ def _limit_allowed(
     )
 
 
-def _reduce(ctx: _Context, plan: _Plan, commands: list[Command]) -> float:
+def _reduce(ctx: Context, plan: Plan, commands: list[Command]) -> float:
     """Lower a charger to its share. Returns the current it is counted at afterwards."""
     charger, reading, cs, target = plan.charger, plan.reading, plan.cs, plan.target_a
     _reset_raise(cs)
@@ -1174,12 +837,12 @@ def _reduce(ctx: _Context, plan: _Plan, commands: list[Command]) -> float:
         )
         _record_send(cs, target, ctx)
         return target
-    return float(int(plan.extra["counted_a"]))  # type: ignore[call-overload]
+    return float(plan.counted_a)
 
 
 def _maybe_raise(
-    ctx: _Context,
-    plan: _Plan,
+    ctx: Context,
+    plan: Plan,
     reachable: int,
     limit: int,
     counted: float,
@@ -1208,7 +871,7 @@ def _maybe_raise(
 
 
 def _maybe_pause(
-    ctx: _Context,
+    ctx: Context,
     charger: ChargerConfig,
     cs: ChargerState,
     current: float,
@@ -1230,9 +893,10 @@ def _maybe_pause(
 
 
 def _maybe_zero(
-    ctx: _Context, plan: _Plan, current: float, commands: list[Command], does_not_fit: str
+    ctx: Context, plan: Plan, current: float, commands: list[Command], does_not_fit: str
 ) -> float:
-    """O6: a limits-only charger is stopped with a 0 A limit, never a pause (O2).
+    """O6, G4: a limits-only charger is stopped with a 0 A limit, never a pause (O2), and so
+    is a charger that cannot be paused.
 
     It counts as paused: it stays at 0 A for the minimum pause (O7) and is lifted, highest
     priority first, once there is room for its minimum.
@@ -1255,7 +919,7 @@ def _maybe_zero(
     return 0.0
 
 
-def _standing_limit(ctx: _Context, plan: _Plan, commands: list[Command]) -> None:
+def _standing_limit(ctx: Context, plan: Plan, commands: list[Command]) -> None:
     """O4: a limits-only charger with a car that is not charging holds its minimum.
 
     The limit is only ever lowered to the minimum. A lower one is the other service's stop.
@@ -1277,108 +941,7 @@ def _standing_limit(ctx: _Context, plan: _Plan, commands: list[Command]) -> None
     _record_send(cs, low, ctx)
 
 
-def _log_limit_changes(
-    config: ControlConfig,
-    st: ControlState,
-    readings: Readings,
-    managed: dict[str, ChargerReading],
-    now: datetime,
-) -> None:
-    """O12: log each change of a managed charger's reported limit that the addon did not make.
-
-    A change is the addon's own when it comes within OWN_CHANGE_WINDOW of the addon's last
-    command to the charger and lands on a value that command explains: the limit it sent, 0 A
-    after a pause or 32 A after a resume (C5). Unknown values are no change.
-    """
-    for charger in config.chargers:
-        cs = st.charger(charger.id)
-        reading = managed.get(charger.id)
-        if reading is None or reading.reported_limit_a is None:
-            cs.last_reported_a = None  # Not managed now, or unknown: start again from here.
-            continue
-        now_a = current_limit_a(reading.reported_limit_a)
-        before, cs.last_reported_a = cs.last_reported_a, now_a
-        if before is None or before == now_a:
-            continue
-        since = None if cs.last_command_at is None else now - cs.last_command_at
-        if since is not None and since <= OWN_CHANGE_WINDOW and now_a in cs.expected_a:
-            continue
-        change = LimitChange(
-            at=now,
-            from_a=before,
-            to_a=now_a,
-            sent_a=cs.last_sent_a,
-            status=reading.status.value,
-            since_command_s=None if since is None else round(since.total_seconds(), 1),
-            last_command=cs.last_command,
-        )
-        cs.limit_changes = (*cs.limit_changes, change)[-LIMIT_LOG_KEPT:]
-
-
-def _note_commands(st: ControlState, commands: list[Command], now: datetime) -> None:
-    """O12: remember the addon's last command to each charger and the values it explains."""
-    explained: dict[str, list[int]] = {}
-    last: dict[str, str] = {}
-    for command in commands:
-        if isinstance(command, SetChargerLimit):
-            explained.setdefault(command.charger_id, []).append(command.current_a)
-            last[command.charger_id] = f"limit {command.current_a} A"
-        elif isinstance(command, PauseCharger):
-            explained.setdefault(command.charger_id, []).append(0)
-            last[command.charger_id] = "pause"
-        elif isinstance(command, ResumeCharger):
-            explained.setdefault(command.charger_id, []).append(EASEE_RESUME_A)
-            last[command.charger_id] = "resume"
-    for charger_id, values in explained.items():
-        cs = st.charger(charger_id)
-        cs.expected_a = tuple(values)
-        cs.last_command, cs.last_command_at = last[charger_id], now
-
-
-def _notice_other_service(
-    charger: ChargerConfig,
-    reading: ChargerReading,
-    cs: ChargerState,
-    now: datetime,
-    commands: list[Command],
-) -> None:
-    """O11: the reported limit keeps moving away from the one sent, so someone else sets it.
-
-    A change counts when the charger had reported the addon's limit and then reports
-    another while the addon sent nothing new. Three in an hour, or giving up on re-sending
-    (U4), tell the user once.
-    """
-    sent, reported = cs.last_sent_a, reading.reported_limit_a
-    if cs.paused_by_us and charger.control_mode is ControlMode.FULL:
-        cs.seen_matching_a = None  # Our pause sets 0 A and the resume 32 A (C5).
-        return
-    if sent is None or reported is None:
-        return
-    now_a = current_limit_a(reported)
-    if now_a == sent:
-        cs.seen_matching_a = sent
-        return
-    if cs.seen_matching_a == sent:  # It had our value and lost it.
-        cs.seen_matching_a = None
-        stopped = charger.control_mode is ControlMode.LIMITS_ONLY and now_a < charger.min_current_a
-        if stopped:  # In limits-only mode the other service stops charging this way (O4).
-            return
-        if cs.foreign_since is None or now - cs.foreign_since > FOREIGN_CHANGE_PERIOD:
-            cs.foreign_since, cs.foreign_changes = now, 0
-        cs.foreign_changes += 1
-    gave_up = cs.resends >= MAX_RESENDS
-    if (gave_up or cs.foreign_changes >= FOREIGN_CHANGES) and not cs.other_service_noticed:
-        cs.other_service_noticed = True
-        commands.append(
-            Notify(
-                f"Another service keeps changing the limit of {charger.name}: Headroom set "
-                f"{sent} A, the charger reports {now_a} A. Turn off load balancing in the "
-                "other service (O10)."
-            )
-        )
-
-
-def _maybe_resume(ctx: _Context, plan: _Plan, target: int, commands: list[Command]) -> float:
+def _maybe_resume(ctx: Context, plan: Plan, target: int, commands: list[Command]) -> float:
     """Resume a charger the addon paused, after its minimum pause (C17) and a steady hold."""
     charger, reading, cs = plan.charger, plan.reading, plan.cs
     now = ctx.now
@@ -1389,7 +952,7 @@ def _maybe_resume(ctx: _Context, plan: _Plan, target: int, commands: list[Comman
     paused_long_enough = cs.paused_at is None or now - cs.paused_at >= ctx.config.min_pause
     if new is None or not paused_long_enough:
         return 0.0
-    if charger.control_mode is ControlMode.LIMITS_ONLY:
+    if charger.stop is Stop.ZERO:
         low = charger.min_current_a  # O7: back to the minimum; raised later as room allows.
         commands.append(
             SetChargerLimit(
@@ -1407,7 +970,7 @@ def _maybe_resume(ctx: _Context, plan: _Plan, target: int, commands: list[Comman
     # 0.0.4). A limit sent before the resume is overwritten; one sent straight after it
     # holds (probe 0.0.6: 32 A showed for 0.07 s, then the limit). It goes out at once, as a
     # reduction from 32 A (U3). Should the charger still report 32 A, the next step sends it
-    # again, also at once.
+    # again, also at once. A type whose resume leaves the limit alone gets it only if needed.
     commands.append(
         ResumeCharger(
             charger.id,
@@ -1416,19 +979,21 @@ def _maybe_resume(ctx: _Context, plan: _Plan, target: int, commands: list[Comman
         )
     )
     _record_send(cs, None, ctx)
+    resume_a = charger.traits.limit_after_resume_a
     if differs_from_reported(new, reading.reported_limit_a):  # U1; a lost pause keeps it.
+        why = f", which it does at {resume_a} A" if resume_a is not None else ""
         commands.append(
             SetChargerLimit(
                 charger.id,
                 new,
-                f"{charger.name} set to {new} A after resuming, which Easee does at 32 A",
+                f"{charger.name} set to {new} A after resuming{why}",
                 urgent=True,
             )
         )
         _record_send(cs, new, ctx)
     else:
         cs.last_sent_a = new  # It already holds it, so the follow-up check can clear.
-    cs.limit_follows = True  # Until the charger reports it, a resend goes at once.
+    cs.limit_follows = resume_a is not None  # Until it reports the limit, a resend goes at once.
     cs.paused_by_us = False
     cs.paused_at = None
     _reset_raise(cs)
@@ -1436,7 +1001,7 @@ def _maybe_resume(ctx: _Context, plan: _Plan, target: int, commands: list[Comman
 
 
 def _safe_mode(
-    ctx: _Context,
+    ctx: Context,
     charger: ChargerConfig,
     reading: ChargerReading,
     cs: ChargerState,

@@ -107,6 +107,14 @@
       "step": {
         "user": {
           "title": "Legg til lader",
+          "description": "Hva slags lader er det?",
+          "menu_options": {
+            "easee": "Easee-lader",
+            "generic": "Annen lader, styrt med en tallentitet"
+          }
+        },
+        "easee": {
+          "title": "Legg til Easee-lader",
           "data": {
             "name": "Navn",
             "device_id": "Easee-lader",
@@ -121,6 +129,31 @@
           "data_description": {
             "priority": "1 er høyest.",
             "control_mode": "Med bare grenser senker Headroom bare grensen; Tibber eller lignende starter og stopper bilen."
+          }
+        },
+        "generic": {
+          "title": "Legg til annen lader",
+          "description": "En lader som en tallentitet i Home Assistant styrer. Headroom har ingen sikkerhetsgrense med tidsfrist for den: stopper Headroom, beholder laderen den siste grensen.",
+          "data": {
+            "name": "Navn",
+            "limit_entity": "Strømgrense (tallentitet)",
+            "power_entity": "Effektsensor",
+            "status_entity": "Statusentitet",
+            "charge_switch_entity": "Ladebryter",
+            "phase_mode": "Fasemodus",
+            "voltage": "Linjespenning",
+            "min_current_a": "Minste strøm",
+            "max_current_a": "Største strøm",
+            "priority": "Prioritet",
+            "car": "Tilknyttet bil",
+            "control_mode": "Kontrollmodus"
+          },
+          "data_description": {
+            "priority": "1 er høyest.",
+            "control_mode": "Med bare grenser senker Headroom bare grensen; Tibber eller lignende starter og stopper bilen.",
+            "limit_entity": "En number- eller input_number-entitet i A som Headroom skriver laderens strømgrense til.",
+            "status_entity": "Valgfri. En sensor med laderens tilstand, eller en binærsensor som er på når en bil står i. Uten den lader laderen når den trekker strøm.",
+            "charge_switch_entity": "Valgfri. En bryter som tillater lading når den er på. Med den kan Headroom pause laderen."
           }
         },
         "reconfigure": {
@@ -141,6 +174,31 @@
             "control_mode": "Med bare grenser senker Headroom bare grensen; Tibber eller lignende starter og stopper bilen."
           }
         },
+        "reconfigure_generic": {
+          "title": "Lader",
+          "description": "En lader som en tallentitet i Home Assistant styrer. Headroom har ingen sikkerhetsgrense med tidsfrist for den: stopper Headroom, beholder laderen den siste grensen.",
+          "data": {
+            "name": "Navn",
+            "limit_entity": "Strømgrense (tallentitet)",
+            "power_entity": "Effektsensor",
+            "status_entity": "Statusentitet",
+            "charge_switch_entity": "Ladebryter",
+            "phase_mode": "Fasemodus",
+            "voltage": "Linjespenning",
+            "min_current_a": "Minste strøm",
+            "max_current_a": "Største strøm",
+            "priority": "Prioritet",
+            "car": "Tilknyttet bil",
+            "control_mode": "Kontrollmodus"
+          },
+          "data_description": {
+            "priority": "1 er høyest.",
+            "control_mode": "Med bare grenser senker Headroom bare grensen; Tibber eller lignende starter og stopper bilen.",
+            "limit_entity": "En number- eller input_number-entitet i A som Headroom skriver laderens strømgrense til.",
+            "status_entity": "Valgfri. En sensor med laderens tilstand, eller en binærsensor som er på når en bil står i. Uten den lader laderen når den trekker strøm.",
+            "charge_switch_entity": "Valgfri. En bryter som tillater lading når den er på. Med den kan Headroom pause laderen."
+          }
+        },
         "entities": {
           "title": "Laderens entiteter",
           "description": "Headroom fant disse fra laderen. Sjekk dem.",
@@ -155,7 +213,10 @@
         "bad_soc": "Denne sensoren rapporterer ikke %.",
         "not_easee": "Denne enheten er ikke en Easee-lader.",
         "already_added": "Denne laderen er allerede lagt til.",
-        "invalid": "{error}"
+        "invalid": "{error}",
+        "bad_current_unit": "Denne entiteten rapporterer ikke A.",
+        "above_entity_max": "Største strøm er over det tallentiteten tillater.",
+        "below_entity_min": "Minste strøm er under det tallentiteten tillater."
       },
       "abort": {
         "reconfigure_successful": "Lagret."

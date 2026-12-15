@@ -120,6 +120,8 @@ The addon goes onto the real home in small steps, and control is switched on onl
 - [x] Write the user guide: setup, settings and what to do when something goes wrong ([user guide](user-guide.md); the real-home checklist is [real-home.md](real-home.md), with `tools/dryrun_report.py` for the dry-run week).
 - [ ] Publish version 1.
 
+**Added 2026-12-15:** charger types (G1 to G5). The core plans with what a charger can do (`ChargerTraits`: how it stops, what a resume leaves, whether it has circuit limits and a phase mode setting), and each type in `chargers/` reads and controls its chargers. A new type is a module pair there and a line in each registry; the control logic does not change. The simulator has a generic charger (`simulator/generic.py`) and three scenarios for it, and level 4 sets one up from helpers.
+
 **Done:** version 1 is published when every gate has passed and the real home has run one week on the real budget with no avoidable hour over budget.
 
 ## Decisions each step needs
@@ -143,6 +145,7 @@ Every open question in the Requirements tab blocks one step. This table shows wh
 | How the Docker instance gets its test user, and where the stand-in charger lives | Step 4 | A short trial in step 4 |
 | Who runs the real-home tests, and on which home | Step 5 | Your decision. **Decided 2026-12-15:** the owner, on the home the probes ran on |
 | Oldest Home Assistant supported | Step 5 | Your decision. **Decided 2026-12-15:** 2026.10, the oldest release the level 3 test package runs on; 2026.2 is dropped |
+| Chargers other than Easee | Step 5 | Your decision. **Decided 2026-12-15:** a type per charger (G1). Version 1 ships the Easee type and a generic one, whose current is a writable number entity, with no safety net and no phase switching |
 
 ## Repository layout
 
@@ -151,7 +154,11 @@ The addon is named Headroom, so the integration's domain and folder are both hea
 ```
 custom_components/headroom/
     core/            control logic, no Home Assistant imports
-    ...              setup flow, entities, the four implementations
+    chargers/        one module pair per charger type (G1): <type>_actions.py, with no
+                     Home Assistant imports, says what the type can do and turns commands
+                     into actions (the simulator uses it too); <type>.py reads the charger
+                     and holds its setup fields; registry.py lists the types
+    ...              setup flow, entities, the meter, load and thermostat readers
     frontend/        the status card
 simulator/           simulated devices, scenario reader, recorder
 scenarios/           one file per scenario

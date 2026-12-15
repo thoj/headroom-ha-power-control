@@ -14,6 +14,8 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
+from .chargers import charger_type
+
 if TYPE_CHECKING:
     from .runtime import HeadroomRuntime
 
@@ -67,13 +69,11 @@ async def async_get_config_entry_diagnostics(
         ],
         "chargers": {
             names[cid]: {
-                "serial": e.serial,
-                "status_entity": e.status,
-                "power_entity": e.power,
-                "entities_found": e.roles,
+                "type": charger_type(next(i.data for i in runtime.items if i.id == cid)),
+                **charger.diagnostics(),
                 "circuit": runtime.circuits.get(cid),
             }
-            for cid, e in runtime.chargers.items()
+            for cid, charger in runtime.chargers.items()
         },
         "config_error": runtime.config_error,
         "status": None if status is None else _plain(asdict(status)),

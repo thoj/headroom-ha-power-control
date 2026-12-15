@@ -1,7 +1,7 @@
 # Headroom user guide
 
 Headroom keeps the home's grid import in every clock hour under a budget you set. It slows
-Easee chargers, switches off chosen loads and turns down thermostats, and still gets each car
+chargers, switches off chosen loads and turns down thermostats, and still gets each car
 charged by its deadline. Everything is set up in the Home Assistant UI; no YAML is needed.
 
 > **Not ready for daily use.** Headroom has been tested in simulation and inside a test
@@ -13,10 +13,13 @@ charged by its deadline. Everything is set up in the Home Assistant UI; no YAML 
 - Home Assistant 2026.10 or later.
 - An AMS meter reader (amsleser.no type) with an import power entity in W or kW. An hour
   import entity in kWh helps but is optional; without it Headroom adds up the power itself.
-- The [Easee integration](https://github.com/nordicopen/easee_hass) with your chargers.
-  Headroom reads each charger's status, power, current, dynamic charger limit, reason for no
-  current and online entities: enable any of them the Easee integration leaves disabled. The
-  charger form shows which ones Headroom found.
+- Chargers of either kind:
+  - **Easee**, through the [Easee integration](https://github.com/nordicopen/easee_hass).
+    Headroom reads each charger's status, power, current, dynamic charger limit, reason for no
+    current and online entities: enable any of them the Easee integration leaves disabled. The
+    charger form shows which ones Headroom found.
+  - **Any other charger** whose current limit Home Assistant can set through a number entity
+    in A, with a power sensor (see [Other chargers](#other-chargers)).
 - Turn off Easee smart charging and any other service that sets the charger limits (Tibber
   load balancing, for example), or set the charger to **Limits only** (below). Headroom logs
   every limit change it did not make, so you can see when something else changes it.
@@ -42,16 +45,44 @@ Without HACS, copy `custom_components/headroom/` into your Home Assistant
    before adding a charger: Headroom writes a charger's phase mode as soon as it controls it.
 5. On the Headroom integration page, use the **+** menu to add, in this order:
    - **Cars:** battery capacity, and the car's state of charge entity if it has one.
-   - **Chargers:** pick the Easee charger. Headroom finds its status and power entities and
-     shows them for you to check. Set the phase mode, maximum current, priority and linked car.
-     **Phase mode is written to the charger** once, when Headroom starts: 1 phase, 3 phase, or
-     for **Switchable** Easee's automatic mode, which lets Headroom move the charger between
-     1 and 3 phases through the circuit limit.
+   - **Chargers:** choose **Easee charger** or **Another charger**. For an Easee charger, pick
+     the device: Headroom finds its status and power entities and shows them for you to check.
+     For another charger, see [Other chargers](#other-chargers). Then set the phase mode,
+     maximum current, priority and linked car. An Easee charger's **phase mode is written to
+     the charger** once, when Headroom starts: 1 phase, 3 phase, or for **Switchable** Easee's
+     automatic mode, which lets Headroom move the charger between 1 and 3 phases through the
+     circuit limit.
    - **Loads:** a switch and its rated power. Loads and thermostats share one shed order.
    - **Thermostats:** a climate entity, its rated power, and how far to turn it down.
 
 Change any item later with its **⋮ > Reconfigure**, and the global settings with
 **Configure**. Headroom reloads with the new settings at once.
+
+### Other chargers
+
+A charger that is not an Easee works with Headroom when Home Assistant has a **number**
+entity for its current limit, in A, such as the limit setting many charger integrations offer,
+or an `input_number` that your own automation passes on to the charger. Its form asks for:
+
+| Field | What to pick |
+| --- | --- |
+| Current limit | The `number` or `input_number` that sets the charger's current, in A. Headroom writes it with **set value**. The minimum and maximum current must lie within its range. |
+| Power sensor | The charger's power, in W or kW. |
+| Status entity (optional) | A sensor with the charger's state, such as *Charging*, *Disconnected* or *Completed* (OCPP's states work too), or a binary sensor that is on while a car is plugged in. |
+| Charging switch (optional) | A switch or `input_boolean` that allows charging while it is on. With one, Headroom pauses the charger by turning it off. |
+
+How Headroom stops it when not even the minimum current fits: with a charging switch it turns
+the switch off; without one it sets 0 A if the number goes down to 0; otherwise it holds the
+minimum current. Without a switch there is no **not before** time for the car.
+
+Compared with an Easee charger, Headroom cannot do three things for another charger:
+
+- **No safety limit.** An Easee circuit falls back to its offline limit by itself if Headroom
+  stops. Another charger keeps the last limit Headroom wrote.
+- **No phase switching.** Its phase mode is 1 phase or 3 phase, and Headroom never writes it.
+- **No unplug without a status entity.** Headroom then knows only whether the charger draws
+  power, so it cannot tell a waiting car from an unplugged one, and the linked car's session
+  does not end when the cable is pulled out.
 
 ### Dry run
 

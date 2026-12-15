@@ -4,7 +4,7 @@ The circuit dynamic limit does two jobs (U6). With a time to live it is the safe
 the addon stops renewing it, the circuit falls back to its offline limit (U7). And per
 phase it selects the phases of switchable chargers: phases 2 and 3 at 0 A put the circuit
 on 1 phase (C8). A charger alone on its own Easee circuit is treated as a circuit of one,
-rated at its maximum current.
+rated at its maximum current. A charger type with no circuit limit has no circuit (G5).
 
 Phases in use follow what a charger reports where it can: power against its highest phase
 current shows a car that charges on 1 phase only, even on a 3 phase charger (C6, C11).
@@ -80,10 +80,10 @@ def _circuits(config: ControlConfig) -> tuple[Circuit, ...]:
         for c in config.circuits
         if (on := config.chargers_on(c.id))
     ]
-    found += [
+    found += [  # G1: a charger type with no circuit limit has no circuit of its own.
         Circuit(circuit_id_of(c), c.name, c.max_current_a, (c,))
         for c in config.chargers
-        if c.circuit_id is None
+        if c.circuit_id is None and c.traits.circuit_limit
     ]
     return tuple(found)
 
@@ -127,16 +127,18 @@ def _minutes(delta: timedelta) -> int:
     return int(delta.total_seconds() // 60)
 
 
-_EASEE_MODE = {PhaseMode.ONE: "1 phase", PhaseMode.THREE: "3 phase", PhaseMode.SWITCHABLE: "auto"}
+# Switchable chargers are set to the charger's automatic mode (Easee's auto_phase, C8).
+_PHASE_WORDS = {PhaseMode.ONE: "1 phase", PhaseMode.THREE: "3 phase", PhaseMode.SWITCHABLE: "auto"}
 
 
 def setup_commands(config: ControlConfig) -> tuple[SetupCommand, ...]:
     """What is sent once, at setup: phase modes (C7) and offline limits (U7, C20)."""
     commands: list[SetupCommand] = [
         SetChargerPhaseMode(
-            c.id, c.phase_mode, f"{c.name}: phase mode set to {_EASEE_MODE[c.phase_mode]}"
+            c.id, c.phase_mode, f"{c.name}: phase mode set to {_PHASE_WORDS[c.phase_mode]}"
         )
         for c in config.chargers
+        if c.traits.sets_phase_mode
     ]
     if config.safety_net:
         for circuit in circuits(config):

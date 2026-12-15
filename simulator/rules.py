@@ -17,11 +17,11 @@ from custom_components.headroom.core.model import (
     ChargerReading,
     Command,
     ControlConfig,
-    ControlMode,
     PauseCharger,
     ResumeCharger,
     SetChargerLimit,
     SetCircuitLimit,
+    Stop,
 )
 
 from .loads import SimSwitch, SimThermostat
@@ -78,10 +78,11 @@ class RuleChecker:
         for charger_id, sent in by_charger.items():
             charger = self.config.charger(charger_id)
             reading = readings.get(charger_id)
-            limits_only = charger.control_mode is ControlMode.LIMITS_ONLY
-            if limits_only and any(isinstance(c, PauseCharger | ResumeCharger) for c in sent):
-                raise RuleViolationError(  # O2
-                    f"{now}: pause or resume sent to {charger.name}, which is in limits-only mode"
+            pauses = charger.stop is Stop.PAUSE
+            if not pauses and any(isinstance(c, PauseCharger | ResumeCharger) for c in sent):
+                raise RuleViolationError(  # O2, G4
+                    f"{now}: pause or resume sent to {charger.name}, which is in limits-only "
+                    "mode or cannot be paused"
                 )
             budget_reduction = any(
                 isinstance(c, PauseCharger) or (isinstance(c, SetChargerLimit) and c.urgent)
@@ -90,7 +91,7 @@ class RuleChecker:
             for command in sent:
                 if not isinstance(command, SetChargerLimit):
                     continue
-                zero = limits_only and command.current_a == 0  # O6: the last resort.
+                zero = charger.stop is Stop.ZERO and command.current_a == 0  # O6, G4
                 if (
                     not zero
                     and not charger.min_current_a <= command.current_a <= charger.max_current_a

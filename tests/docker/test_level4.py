@@ -8,7 +8,7 @@ from __future__ import annotations
 import time
 from datetime import UTC, datetime, timedelta
 
-from .conftest import HOUSE_W, Home
+from .conftest import HOUSE_W, WALLBOX_LIMIT, WALLBOX_POWER, WALLBOX_SWITCH, Home
 from .harness import Instance, wait_for
 from .meter import POWER_ENTITY
 
@@ -126,6 +126,51 @@ def test_the_dry_run_report_reads_a_real_home_assistant(home: Home) -> None:
     assert any(reason.startswith(("Garage reduced", "Garage paused")) for reason in log)
     text = report(history)
     assert "Dry run is OFF." in text and "| Garage kWh |" in text
+
+
+def test_G1_G2_a_generic_charger_is_added_and_its_number_lowered(home: Home) -> None:
+    ha = home.ha
+    home.reader.set_house(HOUSE_W)
+    ha.call("input_number", "set_value", {"entity_id": WALLBOX_LIMIT, "value": 16})
+    wait_for(lambda: (home.number(WALLBOX_POWER) or 0) > 10, 10, "the wallbox drawing 11 kW")
+    menu = ha.subentry_flow(home.entry_id, "charger")
+    result = ha.subentry_steps(
+        menu,
+        {"next_step_id": "generic"},
+        {
+            "name": "Wallbox",
+            "limit_entity": WALLBOX_LIMIT,
+            "power_entity": WALLBOX_POWER,
+            "charge_switch_entity": WALLBOX_SWITCH,
+            "phase_mode": "three",
+            "voltage": "230",
+            "min_current_a": 6,
+            "max_current_a": 16,
+            "priority": 2,
+            "car": "none",
+            "control_mode": "full",
+        },
+    )
+    assert result["type"] == "create_entry", result
+    wait_for(lambda: ha.entries("headroom")[0]["state"] == "loaded", 30, "Headroom to reload")
+    # 16 kW of house alone is over the 15 kW average (as in the K3 test): the wallbox, last
+    # in priority, has its number lowered or its switch turned off.
+    wait_for(lambda: _window_left_s(home) > 100, 130, "the start of a window")
+    home.reader.set_house(16000.0)
+    wait_for(
+        lambda: (
+            (home.number(WALLBOX_LIMIT) or 99) < 16
+            or (ha.state(WALLBOX_SWITCH) or {}).get("state") == "off"
+        ),
+        20,
+        "the wallbox lowered",
+        interval=0.2,
+    )
+    data = ha.get(f"/api/diagnostics/config_entry/{home.entry_id}")["data"]
+    assert data["chargers"]["Wallbox"]["type"] == "generic"
+    assert data["chargers"]["Garage"]["type"] == "easee"
+    assert not [c for c in home.calls() if "wallbox" in str(c["data"]).lower()]  # G5
+    home.reader.set_house(HOUSE_W)
 
 
 def test_U6_U7_the_circuit_falls_to_its_offline_limit_when_headroom_stops(home: Home) -> None:

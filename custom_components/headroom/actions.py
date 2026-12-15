@@ -1,4 +1,4 @@
-"""Send the core's commands as Home Assistant actions (the four interfaces, write side).
+"""Send the core's commands as Home Assistant actions (the write side).
 
 Every command is logged with its reason (N4) and kept in the reason log. In dry run (N8)
 nothing goes to chargers, loads or thermostats; notifications are still sent, since they
@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 from collections import deque
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -20,6 +20,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 
+from .chargers import FORBIDDEN_CALLS, ChargerActions, ServiceCall
 from .const import CONF_ENTITY
 from .core import (
     Command,
@@ -28,7 +29,6 @@ from .core import (
     TurnOffLoad,
     TurnOnLoad,
 )
-from .easee import FORBIDDEN_SERVICES, ServiceCall, to_service_call
 
 _LOGGER = logging.getLogger(__package__)
 
@@ -69,12 +69,12 @@ class Sender:
     def __init__(
         self,
         hass: HomeAssistant,
-        serials: Callable[[str], str | None],
+        chargers: Mapping[str, ChargerActions],
         items: Mapping[str, Mapping[str, Any]],
         notify_target: str | None,
     ) -> None:
         self.hass = hass
-        self._serial = serials
+        self._chargers = chargers  # each charger's type turns its commands into calls
         self._items = items  # load and thermostat subentry data by id
         self._notify = notify_target
         self.log: deque[LogEntry] = deque(maxlen=LOG_KEPT)
@@ -97,10 +97,9 @@ class Sender:
                     {"entity_id": self._items[item][CONF_ENTITY], "temperature": target},
                 )
         charger = _target(command)
-        serial = self._serial(charger) if charger else None
-        if serial is None:
-            raise HomeAssistantError(f"no Easee serial for charger {charger}")
-        return to_service_call(command, serial)
+        if charger is None or charger not in self._chargers:
+            raise HomeAssistantError(f"no charger {charger}")
+        return self._chargers[charger].call(command)
 
     async def send(self, commands: Iterable[Command], dry_run: bool) -> None:
         """Send each command in order. Resume and the limit after it go out back to back."""
@@ -111,14 +110,14 @@ class Sender:
         now = dt_util.now()
         try:
             call = self.call_for(command)
-        except (HomeAssistantError, KeyError) as error:
+        except (HomeAssistantError, LookupError) as error:
             self._record(now, command.reason, "?", sent=False, error=str(error))
             return
         if call is None:  # A notification with nowhere to go: logged only.
             self._record(now, command.reason, "notify", sent=False)
             return
         action = f"{call.domain}.{call.service}"
-        if call.domain == "easee" and call.service in FORBIDDEN_SERVICES:
+        if (call.domain, call.service) in FORBIDDEN_CALLS:
             raise ForbiddenActionError(f"Headroom never calls {action} (C4)")
         if dry_run and not isinstance(command, Notify):
             self._record(now, command.reason, action, sent=False, error="dry run")
@@ -127,7 +126,7 @@ class Sender:
             await self.hass.services.async_call(call.domain, call.service, call.data, blocking=True)
         except Exception as error:
             # easee_hass refuses a limit it already holds (AttributeError), and pyeasee reports
-            # success on a server error; the read-back (U4) decides either way.
+            # success on a server error; the read-back (U4) decides either way, for every type.
             self._record(now, command.reason, action, sent=False, error=repr(error))
             return
         self._record(now, command.reason, action, sent=True)

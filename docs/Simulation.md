@@ -13,7 +13,7 @@ A scenario and a simulated clock drive a simulated house. The control logic read
 The control logic must be plain Python that knows nothing about Home Assistant. Without that, it cannot be simulated. These rules put requirement N5 into practice.
 
 - **R1** The control logic lives in its own package and imports nothing from Home Assistant.
-- **R2** It reaches the outside world through four small interfaces: meter, charger, load and thermostat. Home Assistant supplies one implementation of each, and the simulator supplies another.
+- **R2** It reaches the outside world only through readings in and commands out: the meter, charger, load and thermostat readings, and the commands for each. Home Assistant turns entities into readings and commands into actions, and the simulator does the same with its devices. Each charger type supplies the actions for its chargers and the traits the core plans with (G1).
 - **R3** It never reads the system clock. The current time is passed in with every call.
 - **R4** One control step is one function call. Readings and the time go in, and a list of commands comes out.
 - **R5** Everything it remembers between steps sits in one state object that can be saved and loaded.

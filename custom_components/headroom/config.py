@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import time, timedelta
 from typing import Any
 
+from .chargers import traits_for
 from .const import (
     BUDGET_DYNAMIC,
     CONF_ASSUMED_SOC,
@@ -135,6 +136,7 @@ def charger_config(item_id: str, data: Mapping[str, Any]) -> ChargerConfig:
         priority=int(data.get(CONF_PRIORITY, 1)),
         control_mode=CONTROL_MODE[str(data.get(CONF_CONTROL_MODE, "full"))],
         car_id=None if car in (None, "", NO_CAR) else str(car),
+        traits=traits_for(data),  # G1: what its type can do.
     )
 
 
@@ -189,7 +191,7 @@ def control_config(settings: Mapping[str, Any], items: Iterable[Item]) -> Contro
     """The whole install. ``settings`` is the entry data with the options laid over it.
 
     Circuits are not set up here: the control loop learns each charger's circuit and its
-    rating from the Easee status entity at run time.
+    rating at run time, for a type that has circuits (the Easee status entity).
     """
     items = list(items)
     offline = settings.get(CONF_OFFLINE_LIMIT)

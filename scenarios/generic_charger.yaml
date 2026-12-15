@@ -1,0 +1,27 @@
+# A generic charger: a number entity sets its current and a switch allows charging. A
+# 5.5 kW peak at 17:30 leaves no room even for 6 A, so the switch turns off; once the
+# peak is over it turns on again and the number is set to what fits. A resume leaves the
+# number as it was, so no limit follows it unless the limit has to change. Covers G2, G4.
+name: generic charger with a switch
+start: "2026-01-15T17:00:00"
+end: "20:00"
+hour_budget_kwh: 5
+house_base_w: 1000
+chargers:
+  - name: garage
+    type: generic
+    car: {capacity_kwh: 75, charge: 20, target: 90}
+events:
+  - at: "17:30"
+    house_load_w: 4500
+    for_minutes: 20
+expect:
+  hours_over_budget: 0
+  reduction_within_s: 15
+  restored_after_peak: true
+  sent_reason:
+    - "garage paused"
+    - "garage resumed"
+  current_at:
+    - {at: "17:40", charger: garage, at_most: 0}
+    - {at: "19:00", charger: garage, at_least: 6}

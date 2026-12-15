@@ -61,11 +61,22 @@ def test_N5_integration_package_imports_without_home_assistant() -> None:
     assert integration.async_setup_entry is not None
 
 
-def test_R2_four_small_interfaces() -> None:
-    from typing import Protocol
+CHARGERS = CORE.parent / "chargers"
+PURE_CHARGER_MODULES = ("__init__.py", "calls.py", "easee_actions.py", "generic_actions.py")
 
-    from custom_components.headroom.core import interfaces
 
-    for name in ("Meter", "Charger", "Load", "Thermostat"):
-        cls = getattr(interfaces, name)
-        assert Protocol in cls.__mro__ or getattr(cls, "_is_protocol", False), name
+def test_R2_the_core_meets_the_world_only_through_readings_and_commands() -> None:
+    """Each charger type's actions module is pure, so the simulator sends the same calls (G1)."""
+    from dataclasses import fields
+
+    from custom_components.headroom.chargers.easee_actions import EaseeActions
+    from custom_components.headroom.chargers.generic_actions import GenericActions
+    from custom_components.headroom.core import ChargerTraits, Readings, step
+
+    assert list(step.__annotations__) == ["config", "state", "readings", "return"]
+    assert {f.name for f in fields(Readings)} >= {"meter", "chargers", "loads", "thermostats"}
+    for path in (CHARGERS / name for name in PURE_CHARGER_MODULES):
+        for module, _level in _imports(path):
+            assert not module.startswith("homeassistant"), f"{path.name} imports {module}"
+    for actions in (EaseeActions("EH1"), GenericActions("number.limit", None, ChargerTraits())):
+        assert isinstance(actions.traits, ChargerTraits) and callable(actions.call)

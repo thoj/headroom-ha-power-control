@@ -24,7 +24,7 @@ python_version = "3.13"
 strict = true
 explicit_package_bases = true
 mypy_path = "."
-files = ["custom_components/headroom/core", "custom_components/headroom/easee.py", "simulator", "tools/traceability.py", "tools/dryrun_report.py"]
+files = ["custom_components/headroom/core", "custom_components/headroom/chargers/__init__.py", "custom_components/headroom/chargers/calls.py", "custom_components/headroom/chargers/easee_actions.py", "custom_components/headroom/chargers/generic_actions.py", "simulator", "tools/traceability.py", "tools/dryrun_report.py"]
 
 # The Home Assistant layer: checked in .venv-ha, where Home Assistant's types exist (the
 # homeassistant job in CI names these files). The core environment does not follow into them.
@@ -34,9 +34,13 @@ module = [
     "custom_components.headroom.binary_sensor",
     "custom_components.headroom.card",
     "custom_components.headroom.config_flow",
-    "custom_components.headroom.devices",
+    "custom_components.headroom.chargers.base",
+    "custom_components.headroom.chargers.easee",
+    "custom_components.headroom.chargers.generic",
+    "custom_components.headroom.chargers.registry",
     "custom_components.headroom.diagnostics",
     "custom_components.headroom.entity",
+    "custom_components.headroom.form",
     "custom_components.headroom.number",
     "custom_components.headroom.readers",
     "custom_components.headroom.runtime",
@@ -60,8 +64,6 @@ filterwarnings = ["ignore:Unknown config option:pytest.PytestConfigWarning"]
 [tool.coverage.run]
 source = ["custom_components/headroom/core"]
 branch = true
-# Protocol definitions only; their implementations arrive with the Home Assistant layer.
-omit = ["*/core/interfaces.py"]
 
 [tool.coverage.report]
 fail_under = 90

@@ -107,6 +107,14 @@
       "step": {
         "user": {
           "title": "Add charger",
+          "description": "Which kind of charger is it?",
+          "menu_options": {
+            "easee": "Easee charger",
+            "generic": "Another charger, controlled by a number entity"
+          }
+        },
+        "easee": {
+          "title": "Add Easee charger",
           "data": {
             "name": "Name",
             "device_id": "Easee charger",
@@ -121,6 +129,31 @@
           "data_description": {
             "priority": "1 is the highest.",
             "control_mode": "In limits only, Headroom only lowers the limit; Tibber or similar starts and stops the car."
+          }
+        },
+        "generic": {
+          "title": "Add another charger",
+          "description": "A charger that a number entity in Home Assistant controls. Headroom has no safety limit with a time to live for it: if Headroom stops, the charger keeps the last limit.",
+          "data": {
+            "name": "Name",
+            "limit_entity": "Current limit (number entity)",
+            "power_entity": "Power sensor",
+            "status_entity": "Status entity",
+            "charge_switch_entity": "Charging switch",
+            "phase_mode": "Phase mode",
+            "voltage": "Line voltage",
+            "min_current_a": "Minimum current",
+            "max_current_a": "Maximum current",
+            "priority": "Priority",
+            "car": "Linked car",
+            "control_mode": "Control mode"
+          },
+          "data_description": {
+            "priority": "1 is the highest.",
+            "control_mode": "In limits only, Headroom only lowers the limit; Tibber or similar starts and stops the car.",
+            "limit_entity": "A number or input_number entity in A that Headroom writes the charger's current limit to.",
+            "status_entity": "Optional. A sensor with the charger's state, or a binary sensor that is on while a car is plugged in. Without it, the charger is charging while it draws power.",
+            "charge_switch_entity": "Optional. A switch that allows charging while on. With it, Headroom can pause the charger."
           }
         },
         "reconfigure": {
@@ -141,6 +174,31 @@
             "control_mode": "In limits only, Headroom only lowers the limit; Tibber or similar starts and stops the car."
           }
         },
+        "reconfigure_generic": {
+          "title": "Charger",
+          "description": "A charger that a number entity in Home Assistant controls. Headroom has no safety limit with a time to live for it: if Headroom stops, the charger keeps the last limit.",
+          "data": {
+            "name": "Name",
+            "limit_entity": "Current limit (number entity)",
+            "power_entity": "Power sensor",
+            "status_entity": "Status entity",
+            "charge_switch_entity": "Charging switch",
+            "phase_mode": "Phase mode",
+            "voltage": "Line voltage",
+            "min_current_a": "Minimum current",
+            "max_current_a": "Maximum current",
+            "priority": "Priority",
+            "car": "Linked car",
+            "control_mode": "Control mode"
+          },
+          "data_description": {
+            "priority": "1 is the highest.",
+            "control_mode": "In limits only, Headroom only lowers the limit; Tibber or similar starts and stops the car.",
+            "limit_entity": "A number or input_number entity in A that Headroom writes the charger's current limit to.",
+            "status_entity": "Optional. A sensor with the charger's state, or a binary sensor that is on while a car is plugged in. Without it, the charger is charging while it draws power.",
+            "charge_switch_entity": "Optional. A switch that allows charging while on. With it, Headroom can pause the charger."
+          }
+        },
         "entities": {
           "title": "Charger entities",
           "description": "Headroom found these from the charger. Check them.",
@@ -155,7 +213,10 @@
         "bad_soc": "This sensor does not report %.",
         "not_easee": "This device is not an Easee charger.",
         "already_added": "This charger is already added.",
-        "invalid": "{error}"
+        "invalid": "{error}",
+        "bad_current_unit": "This entity does not report A.",
+        "above_entity_max": "The maximum current is above what the number entity allows.",
+        "below_entity_min": "The minimum current is below what the number entity allows."
       },
       "abort": {
         "reconfigure_successful": "Saved."

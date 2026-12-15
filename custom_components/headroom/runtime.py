@@ -27,6 +27,8 @@ from homeassistant.util import dt as dt_util
 
 from . import readers
 from .actions import Sender
+from .chargers.base import BoundCharger
+from .chargers.registry import bind_charger
 from .config import Item, control_config
 from .const import (
     CONF_DRY_RUN,
@@ -75,10 +77,8 @@ class HeadroomRuntime:
             Item(sid, s.subentry_type, s.title, dict(s.data)) for sid, s in entry.subentries.items()
         ]
         self.dry_run = bool(self.settings.get(CONF_DRY_RUN, False))
-        self.chargers = {
-            i.id: readers.charger_entities(hass, i.data)
-            for i in self.items
-            if i.type == SUBENTRY_CHARGER
+        self.chargers: dict[str, BoundCharger] = {
+            i.id: bind_charger(hass, i.data) for i in self.items if i.type == SUBENTRY_CHARGER
         }
         self.home_device_id = ""  # Set when the entities are added.
         self.circuits: dict[str, tuple[str, float]] = {}  # charger id -> circuit id, rating
@@ -97,7 +97,7 @@ class HeadroomRuntime:
         self.store: Store[dict[str, Any]] = Store(hass, STORE_VERSION, store_key(entry.entry_id))
         self.sender = Sender(
             hass,
-            serials=lambda cid: self.chargers[cid].serial if cid in self.chargers else None,
+            chargers={cid: charger.actions for cid, charger in self.chargers.items()},
             items={
                 i.id: i.data for i in self.items if i.type in (SUBENTRY_LOAD, SUBENTRY_THERMOSTAT)
             },
@@ -241,11 +241,11 @@ class HeadroomRuntime:
     # ------------------------------------------------------------ circuits
 
     def _learn_circuits(self) -> bool:
-        """Read each charger's circuit from its status entity. True when it changed."""
+        """Read each charger's circuit, for a type that has one. True when it changed."""
         found = {
             cid: circuit
-            for cid, entities in self.chargers.items()
-            if (circuit := readers.charger_circuit(self.hass, entities)) is not None
+            for cid, charger in self.chargers.items()
+            if (circuit := charger.circuit(self.hass)) is not None
         }
         if found == self.circuits:
             return False
@@ -273,7 +273,7 @@ class HeadroomRuntime:
         except ValueError as error:
             if str(error) != self.config_error:
                 self.config_error = str(error)
-                _LOGGER.error("Headroom ignores the Easee circuits: %s", error)
+                _LOGGER.error("Headroom ignores the chargers' circuits: %s", error)
             return base
         self.config_error = None
         return config
@@ -313,7 +313,7 @@ class HeadroomRuntime:
         return Readings(
             now=now,
             meter=readers.read_meter(self.hass, self.settings),
-            chargers={cid: readers.read_charger(self.hass, e) for cid, e in self.chargers.items()},
+            chargers={cid: charger.read(self.hass) for cid, charger in self.chargers.items()},
             cars={
                 i.id: readers.read_car(self.hass, i.data, self.assumed.get(i.id))
                 for i in items.values()

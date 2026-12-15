@@ -5,7 +5,8 @@ Needs Docker. The instance is removed at the end, and its log is printed when a 
 
 The home: Home Assistant with MQTT, a stand-in amsleser.no reader publishing the meter, one
 stand-in Easee charger on a 20 A circuit with a car plugged in, and Headroom set up through
-its config flows with a 2 minute window (N9) and a 0.5 kWh budget, so 15 kW on average.
+its config flows with a 2 minute window (N9) and a 0.5 kWh budget, so 15 kW on average. A
+generic charger made of helpers (configuration.yaml) is added by its own test.
 """
 
 from __future__ import annotations
@@ -22,6 +23,9 @@ from .meter import POWER_ENTITY, AmsReader
 
 SERIAL = "EH000001"
 CHARGER = "Garage"
+WALLBOX_LIMIT = "input_number.wallbox_limit"
+WALLBOX_SWITCH = "input_boolean.wallbox_charging"
+WALLBOX_POWER = "sensor.wallbox_power"
 CAR = "Test car"
 WINDOW_MIN = 2
 TTL_MINUTE_S = WINDOW_MIN * 60 / 60  # N9: a minute of time to live lasts window / 60.
@@ -55,8 +59,9 @@ class Home:
             return None
 
     def charger_w(self) -> float:
-        kw = self.number("sensor.garage_power")
-        return 0.0 if kw is None else kw * 1000
+        """Both chargers, as the meter sees them."""
+        kws = (self.number("sensor.garage_power"), self.number(WALLBOX_POWER))
+        return sum(kw * 1000 for kw in kws if kw is not None)
 
 
 def settings(**extra: Any) -> dict[str, Any]:
@@ -83,7 +88,9 @@ def setup_headroom(ha: Instance) -> str:
     assert result["type"] == "create_entry", result
     wait_for(lambda: ha.entries("headroom")[0]["state"] == "loaded", 30, "Headroom to reload")
     device_id = template(ha, "{{ device_id('sensor.garage_status') }}")
-    form = ha.subentry_flow(entry_id, "charger")  # Its first form lists the cars.
+    menu = ha.subentry_flow(entry_id, "charger")  # G1: the type first.
+    assert menu["type"] == "menu" and menu["menu_options"] == ["easee", "generic"], menu
+    form = ha.subentry_steps(menu, {"next_step_id": "easee"})  # It lists the cars.
     car_id = _option(form, "car", CAR)
     result = ha.subentry_steps(
         form,

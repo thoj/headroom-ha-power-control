@@ -55,6 +55,33 @@ class ControlMode(StrEnum):
     LIMITS_ONLY = "limits only"  # Another service starts and stops charging (O1 to O11).
 
 
+class Stop(StrEnum):
+    """How the addon stops a charger when less than its minimum is available (C12, G4)."""
+
+    PAUSE = "pause"  # Pause and resume commands (C5).
+    ZERO = "zero"  # A 0 A limit (O6), for limits-only chargers and those with no pause.
+    HOLD = "hold"  # It cannot be stopped: it holds its minimum current.
+
+
+@dataclass(frozen=True)
+class ChargerTraits:
+    """What a charger type can do (G1). The defaults are an Easee charger's.
+
+    ``limit_after_resume_a`` is the limit a resume leaves (Easee: 32 A, C5), and
+    ``limit_while_paused_a`` the one a pause shows (Easee: 0 A); None leaves it unchanged.
+    ``circuit_limit`` is a per-phase circuit limit with a time to live: the safety net, the
+    offline limit and phase switching (U6 to U10, C8). ``sets_phase_mode`` writes the phase
+    mode at setup (C7).
+    """
+
+    can_pause: bool = True
+    zero_stops: bool = True
+    limit_after_resume_a: int | None = 32
+    limit_while_paused_a: int | None = 0
+    circuit_limit: bool = True
+    sets_phase_mode: bool = True
+
+
 class ChargerStatus(StrEnum):
     """Charger state as the charger's status entity reports it."""
 
@@ -130,8 +157,11 @@ class ChargerConfig:
     control_mode: ControlMode = ControlMode.FULL
     circuit_id: str | None = None
     car_id: str | None = None
+    traits: ChargerTraits = ChargerTraits()
 
     def __post_init__(self) -> None:
+        if self.phase_mode is PhaseMode.SWITCHABLE and not self.traits.circuit_limit:
+            raise ValueError(f"{self.name}: this charger type cannot switch phases")
         if self.voltage not in (230, 400):
             raise ValueError(f"{self.name}: line voltage must be 230 or 400 V")
         for value in (self.min_current_a, self.max_current_a):
@@ -143,6 +173,13 @@ class ChargerConfig:
             raise ValueError(f"{self.name}: minimum current is above maximum current")
         if self.priority < 1:
             raise ValueError(f"{self.name}: priority starts at 1")
+
+    @property
+    def stop(self) -> Stop:
+        """G4: pause when it can and the addon starts and stops it, else 0 A, else hold."""
+        if self.control_mode is ControlMode.FULL and self.traits.can_pause:
+            return Stop.PAUSE
+        return Stop.ZERO if self.traits.zero_stops else Stop.HOLD
 
 
 @dataclass(frozen=True)
@@ -272,6 +309,8 @@ class ControlConfig:
         for charger in self.chargers:
             if charger.circuit_id is not None and charger.circuit_id not in circuits:
                 raise ValueError(f"{charger.name}: unknown circuit {charger.circuit_id}")
+            if charger.circuit_id is not None and not charger.traits.circuit_limit:
+                raise ValueError(f"{charger.name}: this charger type has no circuit limit")
             if charger.car_id is not None:
                 if charger.car_id not in cars:
                     raise ValueError(f"{charger.name}: unknown car {charger.car_id}")

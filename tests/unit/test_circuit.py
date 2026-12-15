@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
+from custom_components.headroom.chargers.easee_actions import to_service_call
 from custom_components.headroom.core import (
     BudgetConfig,
     ChargerConfig,
@@ -30,7 +31,6 @@ from custom_components.headroom.core import (
     step,
 )
 from custom_components.headroom.core.circuit import circuits, phases_for, phases_seen
-from custom_components.headroom.easee import to_service_call
 
 from .helpers import T0, TEN_S
 

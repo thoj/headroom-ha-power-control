@@ -14,7 +14,7 @@ from custom_components.headroom.core.model import ChargerStatus
 from . import StandIn, _stand_ins
 from .entity import StandInEntity
 
-# Back to the strings easee_hass's status sensor shows (readers.EASEE_STATUS).
+# Back to the strings easee_hass's status sensor shows (chargers/easee.py, EASEE_STATUS).
 STATUS = {
     ChargerStatus.DISCONNECTED: "disconnected",
     ChargerStatus.CONNECTED: "awaiting_start",

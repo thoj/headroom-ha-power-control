@@ -17,6 +17,20 @@ input_boolean:
   floor_heat:
     name: Bathroom floor relay
     initial: true
+  wallbox_charging:  # The generic charger's switch (G2): charging is allowed while on.
+    name: Wallbox charging
+    initial: true
+
+# A generic charger (G2): its current limit is a number. It draws nothing until a test
+# sets the limit, so the Easee tests before it see the home without it.
+input_number:
+  wallbox_limit:
+    name: Wallbox limit
+    min: 0
+    max: 32
+    step: 1
+    initial: 0
+    unit_of_measurement: A
 
 template:
   - switch:
@@ -32,6 +46,13 @@ template:
           target:
             entity_id: input_boolean.water_heater
   - sensor:
+      - name: Wallbox power  # 3 x 230 V at the limit, while allowed and at least 6 A.
+        unique_id: level4_wallbox_power
+        unit_of_measurement: kW
+        device_class: power
+        state: >-
+          {% set a = states('input_number.wallbox_limit') | float(0) %}
+          {{ (a * 0.69) | round(2) if is_state('input_boolean.wallbox_charging', 'on') and a >= 6 else 0 }}
       - name: Bathroom temperature
         unique_id: level4_bathroom_temperature
         unit_of_measurement: "°C"
