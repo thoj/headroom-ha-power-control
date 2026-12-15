@@ -39,11 +39,15 @@ def log_limit_changes(
 
     A change is the addon's own when it comes within OWN_CHANGE_WINDOW of the addon's last
     command to the charger and lands on a value that command explains: the limit it sent, 0 A
-    after a pause or 32 A after a resume (C5). Unknown values are no change.
+    after a pause or 32 A after a resume (C5). Unknown values are no change. In dry run the
+    real reading counts, and every change is another's, since nothing was sent (N8).
     """
     for charger in config.chargers:
         cs = st.charger(charger.id)
         reading = managed.get(charger.id)
+        dry = reading is not None and reading.real is not None
+        if reading is not None and reading.real is not None:
+            reading = reading.real
         if reading is None or reading.reported_limit_a is None:
             cs.last_reported_a = None  # Not managed now, or unknown: start again from here.
             continue
@@ -52,7 +56,7 @@ def log_limit_changes(
         if before is None or before == now_a:
             continue
         since = None if cs.last_command_at is None else now - cs.last_command_at
-        if since is not None and since <= OWN_CHANGE_WINDOW and now_a in cs.expected_a:
+        if not dry and since is not None and since <= OWN_CHANGE_WINDOW and now_a in cs.expected_a:
             continue
         change = LimitChange(
             at=now,
@@ -106,7 +110,12 @@ def notice_other_service(
 
     A change counts when the charger had reported the addon's limit and then reports
     another while the addon sent nothing new. Three in an hour, or giving up on re-sending
-    (U4), tell the user once.
+    (U4), tell the user once. In limits-only mode the other service starts and stops charging
+    with the limit (Tibber does, with smart charging), so its changes are expected.
+
+    A charger that reported the limit sent has taken it: sending it again after someone
+    changed it is not a resend (U4). Without this, Tibber raising the limit three times made
+    the addon give up capping it (2026-12-15).
     """
     sent, reported = cs.last_sent_a, reading.reported_limit_a
     if cs.paused_by_us and charger.stop is Stop.PAUSE:
@@ -116,13 +125,12 @@ def notice_other_service(
         return
     now_a = current_limit_a(reported)
     if now_a == sent:
-        cs.seen_matching_a = sent
+        cs.seen_matching_a, cs.resends = sent, 0
         return
     if cs.seen_matching_a == sent:  # It had our value and lost it.
         cs.seen_matching_a = None
-        stopped = charger.control_mode is ControlMode.LIMITS_ONLY and now_a < charger.min_current_a
-        if stopped:  # In limits-only mode the other service stops charging this way (O4).
-            return
+        if charger.control_mode is ControlMode.LIMITS_ONLY:
+            return  # O4, O11: the other service starts and stops charging with the limit.
         if cs.foreign_since is None or now - cs.foreign_since > FOREIGN_CHANGE_PERIOD:
             cs.foreign_since, cs.foreign_changes = now, 0
         cs.foreign_changes += 1

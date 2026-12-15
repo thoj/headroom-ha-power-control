@@ -423,3 +423,49 @@ def test_O4_a_short_stop_by_the_car_does_not_bring_the_standing_limit() -> None:
     first_at, first = sent[0]  # The readings stay fixed, so it is sent again later.
     assert isinstance(first, SetChargerLimit) and first.current_a == 6
     assert first_at >= T0 + timedelta(minutes=2)
+
+
+def _tibber_evening(
+    raises_at: set[int], spike: tuple[int, int] = (0, 0)
+) -> list[tuple[int, object]]:
+    """Limits only with Tibber's smart charging: 4 A until minute 10, then 20 A, and 20 A
+    again at each minute in ``raises_at``. The charger takes every limit sent. The house
+    draws 3 kW, or 14 kW during ``spike``."""
+    cfg, state, now, limit = config(10.0, [LIMITS_ONLY]), ControlState(), T0, 4.0
+    sent: list[tuple[int, object]] = []
+    for i in range(6 * 70):
+        minute = i // 6 if i % 6 == 0 else -1
+        if minute == 10 or minute in raises_at:
+            limit = 20.0
+        on = limit >= 6
+        power = limit * 398 if on else 0.0
+        house = 14000 if spike[0] <= i / 6 < spike[1] else 3000
+        status = ChargerStatus.CHARGING if on else ChargerStatus.CONNECTED
+        result = step(
+            cfg, state, readings(now, house + power, {"g": charging(limit, power, status)})
+        )
+        state, now = result.state, now + TEN_S
+        for c in result.commands:
+            sent.append((i // 6, c))
+            if isinstance(c, SetChargerLimit):
+                limit = float(c.current_a)
+    return sent
+
+
+def test_O11_U4_in_limits_only_mode_tibber_raising_the_limit_is_capped_every_time() -> None:
+    """The real home runs Tibber's smart charging, which starts charging by raising the limit
+    and may raise it again. Before 2026-12-15 the fourth raise was a "resend" given up on, and
+    the third a notice that another service changes the limit."""
+    sent = _tibber_evening({15, 20, 25, 30, 35})
+    assert not [c for _, c in sent if isinstance(c, Notify)]
+    capped = [m for m, c in sent if isinstance(c, SetChargerLimit) and c.current_a == 16]
+    assert capped == [10, 15, 20, 25, 30, 35]
+
+
+def test_O6_O11_in_limits_only_mode_tibber_raising_the_limit_during_a_stop_is_stopped_again() -> (
+    None
+):
+    sent = _tibber_evening({42, 44, 47, 50}, spike=(40, 55))
+    zeros = [m for m, c in sent if isinstance(c, SetChargerLimit) and c.current_a == 0]
+    assert zeros == [40, 42, 44, 47, 50]
+    assert not [c for _, c in sent if isinstance(c, Notify) and "Another service" in c.reason]

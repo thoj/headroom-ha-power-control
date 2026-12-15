@@ -51,7 +51,8 @@ def test_N8_as_obeyed_shows_what_headroom_sent() -> None:
     state.charger("g").last_sent_a = 12
     shown = as_obeyed(state, real)
     assert shown.chargers["g"].reported_limit_a == 12
-    assert shown.chargers["d"] == real.chargers["d"]  # Nothing sent to it: as it is.
+    assert shown.chargers["d"].reported_limit_a == 16  # Nothing sent to it: as it is.
+    assert shown.chargers["g"].real == real.chargers["g"]
     assert shown.meter == real.meter
     # A charger Headroom paused shows as waiting to start, as an Easee does after a pause.
     state.charger("g").paused_by_us = True
@@ -63,3 +64,16 @@ def test_N8_as_obeyed_shows_what_headroom_sent() -> None:
 def test_N8_a_pause_in_dry_run_is_sent_once() -> None:
     sent = _dry_run(meter_w=60000, minutes=10)
     assert len([c for c in sent if isinstance(c, PauseCharger)]) == 1
+
+
+def test_N8_O12_changes_by_others_are_logged_from_the_real_reading() -> None:
+    """The real home, 2026-12-15: Venstre was plugged in, Easee set 32 A, Headroom's dry run
+    "sent" 13 A, and 0.4 s later Tibber set 4 A. The card kept showing 32 A from others."""
+    cfg, state, now = config(10.0), ControlState(), HALF_HOUR
+    for limit in (32, 4, 4):
+        real = readings(now, 22000, {"g": charging(limit)})
+        result = step(cfg, state, as_obeyed(state, real))
+        state, now = result.state, now + TEN_S
+        if limit == 32:
+            assert any(isinstance(c, SetChargerLimit) for c in result.commands)
+    assert [(c.from_a, c.to_a) for c in state.charger("g").limit_changes] == [(32, 4)]

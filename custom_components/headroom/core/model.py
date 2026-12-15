@@ -390,6 +390,8 @@ class ChargerReading:
     online: bool = True
     session_energy_kwh: float | None = None  # S5; None when the charger reports none.
     current_a: float | None = None  # The highest phase current, when the charger reports it.
+    # N8: in dry run, the reading as the charger really gave it, before as_obeyed.
+    real: ChargerReading | None = None
 
 
 @dataclass(frozen=True)

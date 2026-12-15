@@ -21,7 +21,7 @@ charged by its deadline. Everything is set up in the Home Assistant UI; no YAML 
   - **Any other charger** whose current limit Home Assistant can set through a number entity
     in A, with a power sensor (see [Other chargers](#other-chargers)).
 - Turn off Easee smart charging and any other service that sets the charger limits (Tibber
-  load balancing, for example), or set the charger to **Limits only** (below). Headroom logs
+  load balancing, for example), or set the charger to **Limits only** ([below](#letting-tibber-decide-when-to-charge)). Headroom logs
   every limit change it did not make, so you can see when something else changes it.
 
 ## Install
@@ -83,6 +83,29 @@ Compared with an Easee charger, Headroom cannot do three things for another char
 - **No unplug without a status entity.** Headroom then knows only whether the charger draws
   power, so it cannot tell a waiting car from an unplugged one, and the linked car's session
   does not end when the cable is pulled out.
+
+### Letting Tibber decide when to charge
+
+Tibber's smart charging picks the cheapest hours for the car, and its grid rewards depend on
+letting it decide. It stops a charger by setting its limit to 4 A and starts it with a higher
+limit. To keep that and still stay under the budget, set the charger's **Control mode** to
+**Limits only** (under **Reconfigure** on the charger) and leave smart charging on:
+
+
+- Tibber decides when the car charges. Headroom never pauses or resumes the charger, and leaves
+  a 4 A limit alone.
+- While Tibber has it charging, Headroom lowers the limit to what fits the budget, and lowers it
+  again each time Tibber raises it.
+- When even the minimum current does not fit, Headroom sets 0 A, which stops charging, for at
+  least 5 minutes. Then it allows the minimum again, and more as room comes back. If Tibber
+  sets its own limit meanwhile, Tibber has taken over again.
+- Headroom does not warn that another service changes the limit, but every change it did not
+  make is still in the diagnostics.
+- Not-before times and **Charge now** do not apply to the charger: Tibber's plan does.
+
+Headroom cannot see Tibber's plan. If Tibber's hours end while Headroom has the charger at
+0 A, and Tibber does not set its 4 A again, Headroom lets the car charge again when there is
+room.
 
 ### Dry run
 
@@ -228,7 +251,7 @@ time and what Headroom had sent. That last list shows another service changing t
 | --- | --- | --- |
 | Status **Safe mode** | Headroom lost the meter: the import power entity has had no usable value for a minute. A shorter dropout is bridged with the last value. Chargers drop to their minimum current; loads and thermostats stay as they are. | Check the meter reader and its MQTT connection. Headroom goes back to normal by itself when values come again. |
 | Status **Over budget** | Everything Headroom may reduce is already down, and the hour still looks set to go over. | Nothing to fix in Headroom: the rest of the house is drawing more than the budget. Raise the budget, or add loads or thermostats it may shed. |
-| A charger's row says its limit was set by another service, or the diagnostics list limit changes by others | Something else, usually Easee smart charging or Tibber, changes the charger's dynamic limit. The two fight over it. | Turn off Easee smart charging and Tibber's load balancing for that charger, or set the charger to **Limits only**. |
+| A charger's row says its limit was set by another service, or the diagnostics list limit changes by others | Something else, usually Easee smart charging or Tibber, changes the charger's dynamic limit. The two fight over it. | Turn off Easee smart charging and Tibber's load balancing for that charger, or set the charger to **Limits only** (see [Letting Tibber decide when to charge](#letting-tibber-decide-when-to-charge)). In limits only, Tibber's changes are expected and do no harm. |
 | The log shows an action that **failed** | The Easee action was refused or did not reach the charger, for example while the Easee cloud is down. | When the charger does not show the new limit, Headroom sends it again. If it keeps failing, check the Easee integration. |
 | Headroom's **energy this hour** is far from the meter's own hour figure | Headroom reads the wrong entity, or the power unit is wrong. | Check the import power and hour import entities under **Configure**. |
 | "This device is not an Easee charger" when adding a charger | The device picked is not from the Easee integration. | Pick the charger device itself, not the Easee site or circuit. |
