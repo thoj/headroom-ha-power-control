@@ -10,6 +10,7 @@ from tools.dryrun_report import (
     History,
     actions,
     energy_kwh,
+    hour_counter_total,
     hours,
     parse_series,
     power_scale,
@@ -111,6 +112,22 @@ def test_the_meters_own_hour_counter_wins_over_the_added_up_power() -> None:
         _history(meter_hour=parse_series([state(10, 1.0), state(59, 4.8), state(61, 0.1)]))
     )
     assert first.measured_kwh == 4.8 and not first.over
+
+
+def test_the_meters_counter_is_read_between_its_resets() -> None:
+    """The real home's reader resets about 42 s after the hour, so the hour's first seconds
+    still show the previous hour's total: 3.05 kWh then, where this hour came to 2.27."""
+    s = 1 / 60
+    series = parse_series(
+        [
+            *(state(0, 3.04), state(20 * s, 3.05), state(42 * s, 0.01), state(30, 1.1)),
+            *(state(59.9, 2.26), state(60 + 4 * s, 2.27), state(60 + 42 * s, 0.01)),
+        ]
+    )
+    assert hour_counter_total(series, T0, T0 + timedelta(hours=1)) == 2.27
+    late_start = parse_series([state(1, 0.02), state(59, 1.9), state(61, 0.0)])
+    assert hour_counter_total(late_start, T0, T0 + timedelta(hours=1)) == 1.9
+    assert hour_counter_total(parse_series([]), T0, T0 + timedelta(hours=1)) is None
 
 
 def test_the_report_reads_as_a_summary_a_table_and_the_actions() -> None:

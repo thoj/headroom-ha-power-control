@@ -29,6 +29,7 @@ UNUSABLE = {"unknown", "unavailable", "", None}
 NONE = "\u2013"  # An en dash for a missing figure.
 HOLD = timedelta(minutes=15)  # A power value counts this long without a new one.
 HOUR = timedelta(hours=1)
+RESET_GRACE = timedelta(minutes=5)  # How late a meter may reset its hour counter.
 Series = list[tuple[datetime, float | None]]
 
 
@@ -97,10 +98,24 @@ def last_before(series: Series, end: datetime, start: datetime | None = None) ->
     return found
 
 
-def peak_in(series: Series, start: datetime, end: datetime) -> float | None:
-    """The highest value in the span: the meter's own hour counter just before it resets."""
-    values = [v for at, v in series if start <= at < end and v is not None]
-    return max(values) if values else None
+def hour_counter_total(series: Series, start: datetime, end: datetime) -> float | None:
+    """The meter's own count for the clock hour [start, end): the top of its run between resets.
+
+    The reader resets its hour counter late (about 42 s after the hour on the real home), so
+    the hour's first seconds still show the previous hour's total, and its last value comes
+    just after the hour ends. The run between two resets that has the most values inside the
+    hour is this hour's, and its highest value is the hour's total.
+    """
+    runs: list[list[tuple[datetime, float]]] = []
+    for at, value in series:
+        if value is None or not start - RESET_GRACE <= at < end + RESET_GRACE:
+            continue
+        if not runs or value < runs[-1][-1][1]:
+            runs.append([])
+        runs[-1].append((at, value))
+    inside = [(sum(start <= at < end for at, _ in run), run) for run in runs]
+    best = max(inside, key=lambda item: item[0], default=(0, []))
+    return max(v for _, v in best[1]) if best[0] else None
 
 
 def state_seconds(states: Iterable[dict[str, Any]], start: datetime, end: datetime) -> Counter[str]:
@@ -182,7 +197,7 @@ def rows(history: History) -> list[HourRow]:
             HourRow(
                 start=start,
                 import_kwh=energy_kwh(history.meter, start, end),
-                meter_hour_kwh=peak_in(history.meter_hour, start, end),
+                meter_hour_kwh=hour_counter_total(history.meter_hour, start, end),
                 headroom_kwh=last_before(history.headroom_hour, end, start),
                 budget_kwh=last_before(history.budget, end),
                 charger_kwh={
