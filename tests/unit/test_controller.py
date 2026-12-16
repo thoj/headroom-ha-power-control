@@ -440,18 +440,18 @@ def test_N3_restart_jump_forward_starts_a_fresh_window() -> None:
 # ---------------------------------------------------------------- safe mode and purity
 
 
-def test_M5_K6_meter_lost_after_60_seconds_drops_charger_to_minimum() -> None:
+def test_M5_K6_meter_lost_after_120_seconds_drops_charger_to_minimum() -> None:
     cfg = config(10.0)
     fresh = step(
         cfg,
         ControlState(),
-        readings(T0, 5000, {"g": charging(16)}, meter_at=T0 - timedelta(seconds=60)),
+        readings(T0, 5000, {"g": charging(16)}, meter_at=T0 - timedelta(seconds=120)),
     )
     assert not fresh.status.safe_mode
     lost = step(
         cfg,
         ControlState(),
-        readings(T0, 5000, {"g": charging(16)}, meter_at=T0 - timedelta(seconds=61)),
+        readings(T0, 5000, {"g": charging(16)}, meter_at=T0 - timedelta(seconds=121)),
     )
     assert lost.status.safe_mode
     assert lost.commands == (SetChargerLimit("g", 6, lost.commands[0].reason, urgent=True),)
@@ -466,19 +466,40 @@ def test_K6_safe_mode_without_any_meter_value() -> None:
 
 def test_K6_a_short_dropout_is_held_like_silence() -> None:
     """The real home, 2026-12-15: the reader's power went unavailable for about 20 s every few
-    hours, and each time Headroom dropped both chargers to 6 A at once."""
+    hours, and each time Headroom dropped both chargers to 6 A at once. On 2026-12-16 its link
+    dropped out for 60 to 90 s several times a night, so the limit went from 60 s to 120 s."""
     cfg = config(10.0)
     state, _, _ = run_constant(cfg, HALF_HOUR, timedelta(minutes=2), 6000, {"g": charging(16)})
     last_value = HALF_HOUR + timedelta(minutes=2)
-    for i in range(1, 6):  # 50 s with no usable value.
+    for i in range(1, 12):  # 110 s with no usable value.
         result = step(cfg, state, readings(last_value + TEN_S * i, None, {"g": charging(16)}))
         state = result.state
         assert not result.status.safe_mode
         assert result.commands == ()
-    # A minute after the last value, it is lost.
-    result = step(cfg, state, readings(last_value + TEN_S * 7, None, {"g": charging(16)}))
+    # Two minutes after the last value, it is lost.
+    result = step(cfg, state, readings(last_value + TEN_S * 13, None, {"g": charging(16)}))
     assert result.status.safe_mode
     assert any("meter lost" in getattr(c, "reason", "") for c in result.commands)
+
+
+def test_K6_a_held_reading_does_not_carry_its_hour_counter_into_the_next_hour() -> None:
+    """The meter goes silent at 17:59:50 with 7.6 kWh in its hour counter. Held into the next
+    hour, that counter is the last hour's and must not count as this one's (M6)."""
+    cfg = config(8.0)
+    last = T0 + timedelta(minutes=59, seconds=50)
+    state, _, _ = run_constant(
+        cfg,
+        T0 + timedelta(minutes=58),
+        timedelta(minutes=1, seconds=50),
+        7000,
+        {"g": charging(16)},
+        hour_kwh=7.6,
+    )
+    for i in range(1, 11):  # 100 s into the next hour, no meter value.
+        result = step(cfg, state, readings(last + TEN_S * i, None, {"g": charging(16)}))
+        state = result.state
+        assert result.status.energy_kwh < 0.3
+        assert not [c for c in result.commands if isinstance(c, PauseCharger)]
 
 
 def test_K6_safe_mode_leaves_paused_charger_paused() -> None:

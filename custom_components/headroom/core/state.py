@@ -85,6 +85,9 @@ class ChargerState:
     excluded: bool = False  # C18: left alone, its draw counted as house load.
     released: bool = False  # Its limit was set to its maximum on exclusion or master off.
     other_service_noticed: bool = False  # O11: the user was told once.
+    held_back_since: datetime | None = None  # S13: connected, needing energy, drawing nothing.
+    held_back_noticed: bool = False
+    smart_charging_noticed: bool = False  # C19: told once while it is on.
     limit_follows: bool = False  # C5: resumed at Easee's 32 A; the addon's limit is due.
     seen_matching_a: int | None = None  # O11: the sent limit, once the charger reported it.
     foreign_changes: int = 0  # O11: changes away from it that the addon did not make.
@@ -108,6 +111,9 @@ class ChargerState:
             "excluded": self.excluded,
             "released": self.released,
             "other_service_noticed": self.other_service_noticed,
+            "held_back_since": _iso(self.held_back_since),
+            "held_back_noticed": self.held_back_noticed,
+            "smart_charging_noticed": self.smart_charging_noticed,
             "limit_follows": self.limit_follows,
             "seen_matching_a": self.seen_matching_a,
             "foreign_changes": self.foreign_changes,
@@ -145,6 +151,9 @@ class ChargerState:
             excluded=bool(data.get("excluded", False)),
             released=bool(data.get("released", False)),
             other_service_noticed=bool(data.get("other_service_noticed", False)),
+            held_back_since=_dt(data.get("held_back_since")),
+            held_back_noticed=bool(data.get("held_back_noticed", False)),
+            smart_charging_noticed=bool(data.get("smart_charging_noticed", False)),
             limit_follows=bool(data.get("limit_follows", False)),
             seen_matching_a=data.get("seen_matching_a"),
             foreign_changes=int(data.get("foreign_changes", 0)),
@@ -214,6 +223,7 @@ class CarState:
     deadline_checked_at: datetime | None = None
     miss_notified: bool = False
     target_reached_pct: float | None = None  # S9: the target a real charge reached.
+    finished: bool = False  # S7: the charger reported the car done this session.
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -227,6 +237,7 @@ class CarState:
             "deadline_checked_at": _iso(self.deadline_checked_at),
             "miss_notified": self.miss_notified,
             "target_reached_pct": self.target_reached_pct,
+            "finished": self.finished,
         }
 
     @classmethod
@@ -242,6 +253,7 @@ class CarState:
             deadline_checked_at=_dt(data.get("deadline_checked_at")),
             miss_notified=bool(data.get("miss_notified", False)),
             target_reached_pct=data.get("target_reached_pct"),
+            finished=bool(data.get("finished", False)),
         )
 
 

@@ -401,3 +401,49 @@ def test_S9_reaching_the_target_counts_only_for_that_target_and_session() -> Non
     state, _, _ = run(cfg(), {"g": gone}, start=later, cars=dropped, state=state)
     _, _, result = run(cfg(), {"g": charging(16)}, start=later + TEN_S, cars=dropped, state=state)
     assert result.status.cars["car"].energy_needed_kwh > 0  # A new session starts afresh.
+
+
+def test_S7_a_finished_car_stays_done_when_only_the_status_changes() -> None:
+    """The real home, 2026-12-16: the Leaf finished at 00:59; at 06:39 Tibber's 4 A turned
+    Easee's completed into awaiting start, and the Leaf, assumed at 69 %, was reported as
+    missing 80 % by 07:00."""
+    early = T0.replace(hour=6, minute=30)
+    done = ChargerReading(status=ChargerStatus.DONE, power_w=0.0, reported_limit_a=20.0)
+    waiting = replace(done, status=ChargerStatus.CONNECTED, reported_limit_a=4.0)
+    state, _, _ = run(cfg(), {"g": charging(16)}, start=early - TEN_S)
+    state, _, _ = run(cfg(), {"g": done}, start=early, state=state, minutes=1)
+    state, sent, result = run(
+        cfg(), {"g": waiting}, start=early + timedelta(minutes=2), state=state, minutes=20
+    )
+    assert result.status.cars["car"].energy_needed_kwh == 0
+    assert result.status.cars["car"].deadline is DeadlineStatus.ON_TRACK
+    assert not [c for c in sent if isinstance(c, Notify)]
+    # Drawing power again is a car charging again: what it needs counts once more.
+    _, _, result = run(cfg(), {"g": charging(16)}, start=early + timedelta(minutes=23), state=state)
+    assert result.status.cars["car"].energy_needed_kwh > 0
+
+
+def test_C23_a_done_charger_on_a_shared_circuit_is_held_at_its_minimum() -> None:
+    """The real home, 2026-12-16: Høyre's Leaf finished with Høyre at 20 A, Easee kept the
+    whole 20 A circuit for Høyre all night, and Venstre offered the Tesla 0 A."""
+    config = cfg(
+        budget=25,
+        chargers=(
+            ChargerConfig("h", "Høyre", circuit_id="c", priority=1),
+            ChargerConfig("v", "Venstre", circuit_id="c", priority=2),
+        ),
+        circuits=(CircuitConfig("c", 20),),
+        cars=(),
+    )
+    done = ChargerReading(status=ChargerStatus.DONE, power_w=0.0, reported_limit_a=20.0)
+    _, sent, result = run(config, {"h": done, "v": charging(16)}, meter_w=1000 + 16 * 398)
+    limits = {c.charger_id: c.current_a for c in sent if isinstance(c, SetChargerLimit)}
+    assert limits["h"] == 6
+    assert limits.get("v", 16) <= 14  # The circuit less Høyre's 6 A.
+    assert result.status.chargers["h"].state == "done"
+
+
+def test_C23_a_done_charger_alone_on_its_circuit_is_left_alone() -> None:
+    done = ChargerReading(status=ChargerStatus.DONE, power_w=0.0, reported_limit_a=20.0)
+    _, sent, _ = run(cfg(), {"g": done})
+    assert not [c for c in sent if isinstance(c, SetChargerLimit)]

@@ -16,7 +16,9 @@ DEFAULT_SAFETY_MARGIN_KWH = 0.3
 DEFAULT_TARIFF_STEPS_KWH = (2.0, 5.0, 10.0, 15.0, 20.0, 25.0)
 
 # M5: the meter counts as lost after this long without a new power value.
-METER_TIMEOUT = timedelta(seconds=60)
+# M5: raised from 60 s on 2026-12-16, when the real home's reader link dropped out for 60 to
+# 90 s several times a night and each time sent the chargers to their minimum.
+METER_TIMEOUT = timedelta(seconds=120)
 
 # U2: minimum time between updates to one charger.
 DEFAULT_MIN_UPDATE_INTERVAL = timedelta(seconds=30)

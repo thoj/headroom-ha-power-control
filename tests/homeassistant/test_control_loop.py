@@ -107,7 +107,7 @@ async def test_K6_an_unavailable_meter_is_safe_mode_not_an_error(
 ) -> None:
     entry = await _garage(hass, meter, freezer)
     hass.states.async_set("sensor.ams_p", "unavailable")
-    for _ in range(8):  # past the 60 s meter timeout
+    for _ in range(14):  # past the 120 s meter timeout
         freezer.tick(timedelta(seconds=10))
         async_fire_time_changed(hass)
         await hass.async_block_till_done()
@@ -390,3 +390,18 @@ async def test_U6_U8_the_safety_net_is_renewed_before_its_time_to_live_runs_out(
     renewed = nets()
     assert len(renewed) == 2
     assert renewed[1]["time_to_live"] == 15
+
+
+async def test_S13_C19_an_easee_charger_gives_its_reason_and_smart_charging(
+    hass: HomeAssistant, meter: dict[str, str], freezer: FrozenDateTimeFactory
+) -> None:
+    entry = await _garage(hass, meter, freezer)
+    (charger,) = entry.runtime_data.chargers.values()
+    reading = charger.read(hass)
+    assert (reading.reason, reading.smart_charging) == ("ok", False)
+    hass.states.async_set("sensor.garage_reason_for_no_current", "limited_by_charger_max_limit")
+    hass.states.async_set("switch.garage_smart_charging", "on")
+    reading = charger.read(hass)
+    assert (reading.reason, reading.smart_charging) == ("limited_by_charger_max_limit", True)
+    hass.states.async_set("switch.garage_smart_charging", "unavailable")
+    assert charger.read(hass).smart_charging is None

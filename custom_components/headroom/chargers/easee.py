@@ -126,6 +126,14 @@ def device_sensors(hass: HomeAssistant, device_id: str) -> list[str]:
     )
 
 
+def _usable_text(state: State | None) -> str | None:
+    return None if state is None or state.state in UNUSABLE else state.state
+
+
+def _switch_on(state: State | None) -> bool | None:
+    return None if state is None or state.state not in ("on", "off") else state.state == "on"
+
+
 @dataclass
 class EaseeCharger(BoundCharger):
     """One Easee charger: the entities picked in setup, the rest found from its device."""
@@ -157,6 +165,8 @@ class EaseeCharger(BoundCharger):
             online=status is not ChargerStatus.UNAVAILABLE,
             session_energy_kwh=number(self.get(hass, "session_energy"), ENERGY_UNITS),
             current_a=number(self.get(hass, "current")),
+            reason=_usable_text(self.get(hass, "reason_no_current")),
+            smart_charging=_switch_on(self.get(hass, "smart_charging")),
         )
 
     def circuit(self, hass: HomeAssistant) -> tuple[str, float] | None:

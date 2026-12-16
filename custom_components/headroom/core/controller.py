@@ -63,6 +63,7 @@ from .model import (
     Stop,
     TurnOffLoad,
 )
+from .notices import notice_not_charging, notice_smart_charging
 from .others import log_limit_changes, note_commands, notice_other_service
 from .plan import GROUP_AT_RISK, GROUP_CHARGE_NOW, GROUP_NORMAL, Context, Plan, circuit_cap_a
 from .sessions import idle_car, update_car
@@ -174,6 +175,8 @@ def step(config: ControlConfig, state: ControlState, readings: Readings) -> Step
             readings,
             commands,
         )
+        notice_smart_charging(plans, commands)  # C19
+        notice_not_charging(plans, cars, now, commands)  # S13
     if nothing_left and st.nothing_left_window != start:  # Control order step 5.
         st.nothing_left_window = start
         commands.append(Notify(f"Nothing more can be reduced: {ctx.against_budget()}"))
@@ -536,6 +539,7 @@ def _decide(
     config, now = ctx.config, ctx.now
     claims: list[Claim] = []
     deciding: list[Plan] = []
+    held_on: dict[str, float] = {}  # C23: current held by done chargers, per circuit.
     for plan in plans:
         charger, reading, cs = plan.charger, plan.reading, plan.cs
         if cs.paused_by_us and reading.status is ChargerStatus.CHARGING:
@@ -582,6 +586,9 @@ def _decide(
             cs.under_draw_since = cs.not_drawing_since = None
             plan.view = "done" if reading.status is ChargerStatus.DONE else "idle"
             plan.held_a = reading.power_w / plan.w_per_a
+            if reading.status is ChargerStatus.DONE and charger.circuit_id in _shared(config):
+                held = _hold_done(ctx, plan, commands)
+                held_on[charger.circuit_id] = held_on.get(charger.circuit_id, 0.0) + held
             continue
 
         if ctx.safe_mode:
@@ -637,8 +644,10 @@ def _decide(
         claims.append(plan.claim)
         deciding.append(plan)
 
-    ratings = {  # C18: what excluded chargers draw is not there to share.
-        c.id: max(c.rated_current_a - ctx.circuit_used_a.get(c.id, 0.0), 0.0)
+    ratings = {  # C18: what excluded chargers draw is not there to share; C23: nor held.
+        c.id: max(
+            c.rated_current_a - ctx.circuit_used_a.get(c.id, 0.0) - held_on.get(c.id, 0.0), 0.0
+        )
         for c in config.circuits
     }
     # K6: in safe mode loads and thermostats stay as they are.
@@ -917,6 +926,39 @@ def _maybe_zero(
     cs.paused_at = now
     _record_send(cs, 0, ctx)
     return 0.0
+
+
+def _shared(config: ControlConfig) -> set[str]:
+    """The circuits with more than one charger on them."""
+    ids = [c.circuit_id for c in config.chargers if c.circuit_id is not None]
+    return {i for i in ids if ids.count(i) > 1}
+
+
+def _hold_done(ctx: Context, plan: Plan, commands: list[Command]) -> float:
+    """C23: a charger whose car is done holds only its minimum of a shared circuit.
+
+    Easee keeps a charger's share of the circuit up to its dynamic limit even when its car is
+    done: on the real home, 2026-12-16, Høyre's finished Leaf kept 20 A of the 20 A circuit all
+    night, and Venstre offered the Tesla 0 A until Høyre's share dropped. Returns the current
+    the charger keeps of the circuit.
+    """
+    charger, reading, cs = plan.charger, plan.reading, plan.cs
+    low = charger.min_current_a
+    limit = current_limit_a(reading.reported_limit_a)
+    if limit <= low or ctx.safe_mode:
+        return float(min(limit, low))
+    if _limit_allowed(cs, ctx, low, reading.reported_limit_a, urgent=True):
+        commands.append(
+            SetChargerLimit(
+                charger.id,
+                low,
+                f"{charger.name} lowered from {limit} A to {low} A: its car is done, so the rest "
+                "of the circuit is free for the other chargers",
+                urgent=True,
+            )
+        )
+        _record_send(cs, low, ctx)
+    return float(low)
 
 
 def _standing_limit(ctx: Context, plan: Plan, commands: list[Command]) -> None:

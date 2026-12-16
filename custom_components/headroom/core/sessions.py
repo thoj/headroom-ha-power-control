@@ -14,7 +14,7 @@ from .car import (
     next_at_or_after,
     real_soc,
 )
-from .const import DEADLINE_CHECK, TARGET_HYSTERESIS_PCT
+from .const import DEADLINE_CHECK, NOT_DRAWING_W, TARGET_HYSTERESIS_PCT
 from .model import CarConfig, CarReading, CarView, ChargerStatus, DeadlineStatus, Notify
 from .plan import GROUP_AT_RISK, GROUP_NORMAL, GROUP_SATISFIED, Context, Plan, circuit_cap_a
 from .state import CarState
@@ -47,6 +47,7 @@ def update_car(
         cst.session_base_kwh = charger_reading.session_energy_kwh
         cst.miss_notified = False
         cst.target_reached_pct = None
+        cst.finished = False
         cst.deadline_checked_at = None
         cst.deadline = DeadlineStatus.ON_TRACK.value
 
@@ -79,7 +80,15 @@ def update_car(
     soc = real if real is not None else assumed_soc(base, cst.delivered_kwh, car)
     # S7: the car decides when it is full. When the charger reports it done, nothing more is
     # needed this session, whatever the assumed charge says; the charge itself is not changed.
-    done = charger_reading.status is ChargerStatus.DONE
+    # It stays done until the car is unplugged or draws power again, not when only the status
+    # changes: on the real home, 2026-12-16, Tibber's 4 A turned Easee's "completed" back into
+    # "awaiting start" at 06:39, and the finished Leaf, assumed at 69 %, was reported as
+    # missing 80 % by 07:00.
+    if charger_reading.status is ChargerStatus.DONE:
+        cst.finished = True
+    elif charger_reading.power_w >= NOT_DRAWING_W:
+        cst.finished = False
+    done = cst.finished
     # S9: a real charge that reached the target keeps it reached through a small drop, such
     # as preheating before the car leaves. A new target or a larger drop starts again.
     if real is not None and real >= car.target_pct:

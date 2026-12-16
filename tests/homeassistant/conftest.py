@@ -80,6 +80,7 @@ def add_easee_charger(
         ("sensor", "dynamic_charger_limit", str(limit_a), {"unit_of_measurement": "A"}),
         ("sensor", "reason_for_no_current", "ok", {}),
         ("binary_sensor", "online", "on", {}),
+        ("switch", "smart_charging", "off", {}),
     ):
         entry = ent_reg.async_get_or_create(
             domain,
