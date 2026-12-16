@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -26,7 +27,11 @@ def _at(hour: int, minute: int) -> datetime:
 
 
 async def _home(
-    hass: HomeAssistant, meter: dict[str, str], freezer: FrozenDateTimeFactory, **options: Any
+    hass: HomeAssistant,
+    meter: dict[str, str],
+    freezer: FrozenDateTimeFactory,
+    before_setup: Callable[[MockConfigEntry], None] | None = None,
+    **options: Any,
 ) -> MockConfigEntry:
     """The garage charger with a car, a heater and a thermostat; 17:30, over budget."""
     freezer.move_to(_at(17, 30))
@@ -56,6 +61,8 @@ async def _home(
     hass.config_entries.async_add_subentry(
         entry, _sub("charger", "Garage", charger_data(device_id, car=car))
     )
+    if before_setup is not None:
+        before_setup(entry)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     return entry
@@ -96,7 +103,6 @@ async def test_E_the_entities_for_home_charger_car_load_and_thermostat_exist(
             "projected_hour_use",
             "effective_hour_budget",
             "headroom",
-            "hour_ends",
             "tariff_step",
             "month_average",
             "month_peak_1",
@@ -148,6 +154,27 @@ async def test_N4_the_last_action_shows_its_reason_and_the_log(
     assert "Garage" in state.state
     assert state.attributes["log"][0]["reason"]
     assert state.attributes["log"][0]["sent"] is True
+
+
+async def test_D3_the_hour_end_is_an_attribute_and_the_old_sensor_is_removed(
+    hass: HomeAssistant, meter: dict[str, str], easee_calls: Calls, freezer: FrozenDateTimeFactory
+) -> None:
+    registry = er.async_get(hass)
+
+    def old_sensor(entry: MockConfigEntry) -> None:
+        registry.async_get_or_create(
+            "sensor", "headroom", f"{entry.entry_id}_home_hour_ends", config_entry=entry
+        )
+
+    entry = await _home(hass, meter, freezer, before_setup=old_sensor)
+    # A timestamp sensor of its own put an entry in Activity every hour.
+    assert (
+        registry.async_get_entity_id("sensor", "headroom", f"{entry.entry_id}_home_hour_ends")
+        is None
+    )
+    state = hass.states.get(_entity(hass, entry, "sensor", "", "energy_this_hour"))
+    assert state is not None
+    assert datetime.fromisoformat(state.attributes["hour_ends"]) == _at(18, 0)
 
 
 async def test_E4_changing_the_hour_budget_entity_changes_the_control(

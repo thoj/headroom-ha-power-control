@@ -128,7 +128,7 @@ Headroom adds one device for the home and one for each charger, car, load and th
 
 | Device | Entities |
 | --- | --- |
-| Headroom | Status, energy this hour, projected hour use, effective hour budget, headroom power, hour ends, tariff step, month average and the three month peaks, last action; **hour budget**, **budget mode**, **Headroom control** (the master switch) |
+| Headroom | Status, energy this hour, projected hour use, effective hour budget, headroom power, tariff step, month average and the three month peaks, last action; **hour budget**, **budget mode**, **Headroom control** (the master switch) |
 | Charger | State, allocated current, phases in use; **priority**, **charge now**, **excluded** |
 | Car | State of charge and where it came from, energy needed, expected finish, deadline; **target charge**, **ready by**, **assumed state of charge** |
 | Load | Shed |
@@ -207,7 +207,6 @@ cards:
     entities:
       - sensor.headroom_energy_this_hour
       - sensor.headroom_effective_hour_budget
-      - sensor.headroom_hour_ends
   - type: entities
     title: Garage
     entities:

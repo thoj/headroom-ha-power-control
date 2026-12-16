@@ -16,7 +16,6 @@ function hass({ language = "en", status = "limiting", chargeNow = "off", extra =
     "sensor.headroom_energy_this_hour": entity("home", "energy_this_hour"),
     "sensor.headroom_projected_hour_use": entity("home", "projected_hour_use"),
     "sensor.headroom_effective_hour_budget": entity("home", "effective_hour_budget"),
-    "sensor.headroom_hour_ends": entity("home", "hour_ends"),
     "sensor.headroom_last_action": entity("home", "last_action"),
     "switch.headroom_control": entity("home", "master"),
     "sensor.garage_state": entity("garage", "charger_state"),
@@ -45,10 +44,9 @@ function hass({ language = "en", status = "limiting", chargeNow = "off", extra =
   const s = (state, attributes = {}) => ({ state, attributes, last_updated: "x" });
   const states = {
     "sensor.headroom_status": s(status),
-    "sensor.headroom_energy_this_hour": s("3.1"),
+    "sensor.headroom_energy_this_hour": s("3.1", { hour_ends: "2026-01-15T18:00:00+00:00" }),
     "sensor.headroom_projected_hour_use": s("4.8"),
     "sensor.headroom_effective_hour_budget": s("5.0"),
-    "sensor.headroom_hour_ends": s("2026-01-15T18:00:00+00:00"),
     "sensor.headroom_last_action": s("Garage reduced from 16 A to 10 A: projected 5.3 kWh against a budget of 5.0", {
       log: [{ at: "2026-01-15T17:42:00+00:00", reason: "Garage reduced", sent: true }],
     }),

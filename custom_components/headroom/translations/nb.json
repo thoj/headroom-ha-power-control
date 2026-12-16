@@ -427,7 +427,12 @@
         }
       },
       "energy_this_hour": {
-        "name": "Energi denne timen"
+        "name": "Energi denne timen",
+        "state_attributes": {
+          "hour_ends": {
+            "name": "Timen slutter"
+          }
+        }
       },
       "projected_hour_use": {
         "name": "Forventet timeforbruk"
@@ -437,9 +442,6 @@
       },
       "headroom": {
         "name": "Ledig effekt"
-      },
-      "hour_ends": {
-        "name": "Timen slutter"
       },
       "tariff_step": {
         "name": "Nettleietrinn"

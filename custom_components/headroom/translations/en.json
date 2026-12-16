@@ -427,7 +427,12 @@
         }
       },
       "energy_this_hour": {
-        "name": "Energy this hour"
+        "name": "Energy this hour",
+        "state_attributes": {
+          "hour_ends": {
+            "name": "Hour ends"
+          }
+        }
       },
       "projected_hour_use": {
         "name": "Projected hour use"
@@ -437,9 +442,6 @@
       },
       "headroom": {
         "name": "Headroom power"
-      },
-      "hour_ends": {
-        "name": "Hour ends"
       },
       "tariff_step": {
         "name": "Tariff step"

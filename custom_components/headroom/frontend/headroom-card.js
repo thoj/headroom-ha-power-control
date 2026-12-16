@@ -161,8 +161,8 @@ export function model(hass, config = {}, now = new Date()) {
   const used = num(hass, home.energy_this_hour);
   const projected = num(hass, home.projected_hour_use);
   const budget = num(hass, home.effective_hour_budget);
-  const ends = hass.states[home.hour_ends]?.state;
-  const minutesLeft = usable(hass.states[home.hour_ends])
+  const ends = hass.states[home.energy_this_hour]?.attributes?.hour_ends;
+  const minutesLeft = ends
     ? Math.max(0, Math.round((new Date(ends).getTime() - now.getTime()) / 60000))
     : null;
 

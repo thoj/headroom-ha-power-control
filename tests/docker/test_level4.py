@@ -28,9 +28,10 @@ def _reductions(home: Home, since: datetime, below: float) -> list[datetime]:
 
 
 def _window_left_s(home: Home) -> float:
-    state = home.ha.state("sensor.headroom_hour_ends")
+    state = home.ha.state("sensor.headroom_energy_this_hour")
     assert state is not None
-    return (datetime.fromisoformat(state["state"]) - datetime.now(UTC)).total_seconds()
+    ends = state["attributes"]["hour_ends"]
+    return (datetime.fromisoformat(ends) - datetime.now(UTC)).total_seconds()
 
 
 def test_N5_headroom_loads_on_an_untouched_home_assistant(ha: Instance) -> None:

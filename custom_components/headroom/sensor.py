@@ -21,9 +21,10 @@ from homeassistant.const import (
     UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import SUBENTRY_CAR, SUBENTRY_CHARGER, SUBENTRY_THERMOSTAT
+from .const import DOMAIN, SUBENTRY_CAR, SUBENTRY_CHARGER, SUBENTRY_THERMOSTAT
 from .entity import HeadroomEntity, add_per_item
 
 if TYPE_CHECKING:
@@ -32,6 +33,8 @@ if TYPE_CHECKING:
 STATUS_WORDS = ["off", "dry_run", "safe_mode", "over_budget", "shedding", "limiting", "normal"]
 CHARGER_STATES = ["charging", "limited", "paused", "waiting", "done", "idle", "excluded", "off"]
 DEADLINES = ["no_plan", "on_track", "at_risk", "will_miss"]
+# Sensors earlier versions had. Their registry entries are removed so they do not linger.
+REMOVED_HOME_SENSORS = ("hour_ends",)  # Now the hour_ends attribute of energy_this_hour.
 
 
 def _key(text: str) -> str:
@@ -92,6 +95,13 @@ def _ready_by(rt: HeadroomRuntime, item: str) -> dict[str, Any]:
     return {"ready_by": None if ready is None else ready.isoformat()}
 
 
+def _hour_ends(rt: HeadroomRuntime, _item: str) -> dict[str, Any]:
+    # An attribute, not a timestamp sensor of its own: a sensor with no unit gets an Activity
+    # entry for every change, which here would be one each hour.
+    ends = None if rt.status is None else rt.status.window_end
+    return {"hour_ends": None if ends is None else ends.isoformat()}
+
+
 def _kwh(**kw: Any) -> dict[str, Any]:
     return {
         "native_unit_of_measurement": UnitOfEnergy.KILO_WATT_HOUR,
@@ -111,6 +121,7 @@ HOME_SENSORS = (
         key="energy_this_hour",
         **_kwh(state_class=SensorStateClass.TOTAL),
         value=_status(lambda s: round(s.energy_kwh, 3)),
+        attributes=_hour_ends,
     ),
     HeadroomSensorDescription(
         key="projected_hour_use",
@@ -129,11 +140,6 @@ HOME_SENSORS = (
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=2,
         value=_status(lambda s: round(s.headroom_w / 1000, 3)),
-    ),
-    HeadroomSensorDescription(
-        key="hour_ends",
-        device_class=SensorDeviceClass.TIMESTAMP,
-        value=_status(lambda s: s.window_end),
     ),
     HeadroomSensorDescription(
         key="tariff_step",
@@ -258,4 +264,9 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
     """Set up the sensors."""
+    registry = er.async_get(hass)
+    for key in REMOVED_HOME_SENSORS:
+        old = registry.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_home_{key}")
+        if old is not None:
+            registry.async_remove(old)
     add_per_item(hass, entry, async_add_entities, _make)
