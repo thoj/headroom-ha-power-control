@@ -1,4 +1,4 @@
-"""Level 3: the status card is served and registered as a dashboard resource (D1, D11)."""
+"""Level 3: the card is served and registered as a dashboard resource, and the icon (D1, D11)."""
 
 from __future__ import annotations
 
@@ -71,3 +71,15 @@ async def test_D11_with_yaml_dashboards_the_log_gives_the_resource_line(
         await hass.async_block_till_done()
     assert f"url: {CARD_URL}" in caplog.text
     assert "type: module" in caplog.text
+
+
+async def test_the_icon_is_served_from_the_integrations_own_brand_folder(
+    hass: HomeAssistant, hass_client: Any
+) -> None:
+    assert await async_setup_component(hass, "http", {})
+    assert await async_setup_component(hass, "brands", {})
+    client = await hass_client()
+    for image in ("icon.png", "icon@2x.png", "dark_icon.png"):  # dark falls back to icon.png
+        response = await client.get(f"/api/brands/integration/headroom/{image}")
+        assert response.status == 200, image
+        assert (await response.read()).startswith(b"\x89PNG"), image

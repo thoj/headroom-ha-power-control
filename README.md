@@ -99,6 +99,7 @@ custom_components/headroom/   the integration HACS installs
     core/                     control logic, no Home Assistant imports
     chargers/                 one module pair per charger type: Easee and generic
     frontend/headroom-card.js the status card
+    brand/                    the icon, drawn by tools/make_icon.py
 simulator/, scenarios/        the simulated home and its scenarios
 tests/unit/                   level 1
 tests/simulation/             level 2
