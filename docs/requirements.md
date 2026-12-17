@@ -303,6 +303,7 @@ All setup happens in the Home Assistant UI, and every input the addon needs is a
 - **E2 (must)** Chargers, cars, loads and thermostats are added, edited and removed from the integration's page.
 - **E3 (must)** Entity pickers filter by unit and device class, so only sensors that fit are offered.
 - **E4 (must)** Settings a user changes often are entities, so dashboards and automations can set them. These are hour budget, budget mode, charger priority, charge now, target charge, ready by and assumed state of charge.
+- **E5 (must)** The shed order of every load and thermostat is seen and changed on one screen, by dragging them into order, and every charger's priority on another, as one number each so that chargers can share a priority (C15). Both screens are under the integration's Configure, beside the global settings. Saving them reloads the addon once, and a priority set there replaces one set through its entity (E4). With several loads and thermostats, opening each item to read or change its number gave no overview of the order.
 
 The addon creates these entities:
 

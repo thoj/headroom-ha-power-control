@@ -133,6 +133,7 @@ STEP_SCOPE: dict[int, set[str]] = {
         "E2",
         "E3",
         "E4",
+        "E5",
         "N2",
         "N3",
         "N4",

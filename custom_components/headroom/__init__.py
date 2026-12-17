@@ -7,6 +7,7 @@ installed (requirement N5). Home Assistant code is imported inside the functions
 
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -56,5 +57,21 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     await async_unregister_card(hass)
 
 
+_RELOADS = "headroom_reloads"  # hass.data: the entries with a reload on its way.
+
+
 async def _async_reload(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Load the entry again, once for changes saved together (E5 saves several items).
+
+    Each changed item calls this in its own task, all queued before the first one runs. The
+    first marks the entry and yields, so the others find the mark and leave the reload to it.
+    """
+    pending: set[str] = hass.data.setdefault(_RELOADS, set())
+    if entry.entry_id in pending:
+        return
+    pending.add(entry.entry_id)
+    try:
+        await asyncio.sleep(0)
+    finally:
+        pending.discard(entry.entry_id)
     await hass.config_entries.async_reload(entry.entry_id)

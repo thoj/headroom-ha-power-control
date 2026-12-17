@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time as monotonic
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any
@@ -196,6 +196,20 @@ class HeadroomRuntime:
             except ValueError as error:
                 raise HomeAssistantError(str(error)) from error
             self.overrides = overrides
+            self.config = self._with_circuits()
+            self.store.async_delay_save(self._data, SAVE_DELAY_S)
+        await self.async_step()
+
+    async def async_forget_values(self, key: str, item_ids: Iterable[str]) -> None:
+        """Drop the changes to ``key`` made through these items' entities (E4): a form in
+        Configure has just set it for them (E5)."""
+        ids = set(item_ids)
+        async with self._lock:
+            self.overrides = {
+                item_id: {k: v for k, v in changed.items() if not (item_id in ids and k == key)}
+                for item_id, changed in self.overrides.items()
+            }
+            self.base_config = self._build(self.overrides)
             self.config = self._with_circuits()
             self.store.async_delay_save(self._data, SAVE_DELAY_S)
         await self.async_step()

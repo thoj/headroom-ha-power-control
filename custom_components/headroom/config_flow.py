@@ -1,4 +1,4 @@
-"""Setup flow, options and the four item flows for Headroom (E1 to E3, N8, N9).
+"""Setup flow, options and the four item flows for Headroom (E1 to E3, E5, N8, N9).
 
 The entry holds the global settings in its options, so the options flow can change every one
 of them later. Chargers, cars, loads and thermostats are subentries: each is added, edited and
@@ -9,6 +9,7 @@ from it; the core's own message is shown when a value does not fit.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 import probatio as vol
@@ -227,9 +228,24 @@ class HeadroomConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class HeadroomOptionsFlow(OptionsFlow):
-    """Every global setting, plus dry run (N8) and, folded away, the window (N9)."""
+    """Every global setting (N8, N9), and the shed order and charger priority on one screen
+    each (E5). The two order screens are offered once there are two or more to order."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """A menu, or straight to the settings when there is nothing to order."""
+        items = _items(self.config_entry)
+        menu = ["settings"]
+        if len(_shed_items(items)) > 1:
+            menu.append("shed_order")
+        if len(_chargers(items)) > 1:
+            menu.append("charger_priority")
+        if len(menu) == 1:
+            return await self.async_step_settings()
+        return self.async_show_menu(step_id="init", menu_options=menu)
+
+    async def async_step_settings(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         """Edit the global settings. Saving reloads the entry (its update listener)."""
         errors: dict[str, str] = {}
         message = ""
@@ -249,11 +265,146 @@ class HeadroomOptionsFlow(OptionsFlow):
             CONF_ADVANCED: {CONF_WINDOW_MIN: current.get(CONF_WINDOW_MIN, DEFAULT_WINDOW_MIN)},
         }
         return self.async_show_form(
-            step_id="init",
+            step_id="settings",
             data_schema=self.add_suggested_values_to_schema(schema, shown),
             errors=errors,
             description_placeholders={"steps": DEFAULT_TARIFF_STEPS_TEXT, "error": message},
         )
+
+    async def async_step_shed_order(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """E5, L3, T5: every load and thermostat in one list, dragged into order."""
+        items = _shed_items(_items(self.config_entry))
+        entities = list(dict.fromkeys(str(i.data[CONF_ENTITY]) for i in items))
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            picked = list(user_input.get(CONF_SHED_ORDER) or [])
+            if sorted(picked) != sorted(entities):
+                errors[CONF_SHED_ORDER] = "keep_every_item"
+            else:
+                # Items that share one entity keep their order between them.
+                ordered = [i for e in picked for i in items if i.data[CONF_ENTITY] == e]
+                self._save_items({i.id: {CONF_SHED_ORDER: n} for n, i in enumerate(ordered, 1)})
+                return self.async_create_entry(data=dict(self.config_entry.options))
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_SHED_ORDER, default=entities): sel.EntitySelector(
+                    sel.EntitySelectorConfig(include_entities=entities, multiple=True, reorder=True)
+                )
+            }
+        )
+        rows = "\n".join(
+            _row(n, i.title, f"`{i.data[CONF_ENTITY]}`", f"{float(i.data[CONF_RATED_W]):g} W")
+            for n, i in enumerate(items, 1)
+        )
+        return self.async_show_form(
+            step_id="shed_order",
+            data_schema=self.add_suggested_values_to_schema(
+                schema, user_input or {CONF_SHED_ORDER: entities}
+            ),
+            errors=errors,
+            description_placeholders={"rows": rows},
+        )
+
+    async def async_step_charger_priority(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """E5, C13 to C15: every charger's priority in one form. Equal numbers share evenly."""
+        items = _items(self.config_entry)
+        chargers = _chargers(items)
+        fields = _labels(chargers)
+        runtime = getattr(self.config_entry, "runtime_data", None)
+
+        def shown(item: Item) -> int:
+            value = None if runtime is None else runtime.value(CONF_PRIORITY, item.id)
+            return int(item.data.get(CONF_PRIORITY, 1) if value is None else value)
+
+        errors: dict[str, str] = {}
+        message = ""
+        if user_input is not None:
+            wanted = {i.id: int(user_input[fields[i.id]]) for i in chargers}
+            changed = [
+                replace(i, data={**i.data, CONF_PRIORITY: wanted[i.id]}) if i.id in wanted else i
+                for i in items
+            ]
+            try:
+                control_config(dict(self.config_entry.options), changed)
+            except ValueError as error:
+                errors["base"], message = "invalid", str(error)
+            else:
+                if runtime is not None:  # The form showed the values in use: they replace
+                    await runtime.async_forget_values(CONF_PRIORITY, list(wanted))  # E4's.
+                self._save_items({k: {CONF_PRIORITY: v} for k, v in wanted.items()})
+                return self.async_create_entry(data=dict(self.config_entry.options))
+        schema = vol.Schema(
+            {vol.Required(fields[i.id], default=shown(i)): number_field(1, 99) for i in chargers}
+        )
+        cars = {i.id: i.title for i in items if i.type == SUBENTRY_CAR}
+        rows = "\n".join(
+            _row(
+                shown(i),
+                i.title,
+                f"{i.data.get(CONF_MIN_A, 6)}–{i.data.get(CONF_MAX_A, 16)} A",  # noqa: RUF001
+                _cell(cars.get(str(i.data.get(CONF_CAR)), "")),
+            )
+            for i in sorted(chargers, key=shown)
+        )
+        return self.async_show_form(
+            step_id="charger_priority",
+            data_schema=self.add_suggested_values_to_schema(
+                schema, user_input or {fields[i.id]: shown(i) for i in chargers}
+            ),
+            errors=errors,
+            description_placeholders={"rows": rows, "error": message},
+        )
+
+    def _save_items(self, changes: Mapping[str, Mapping[str, Any]]) -> None:
+        """Write the new numbers into the items. The entry reloads once (``_async_reload``)."""
+        entry = self.config_entry
+        for item_id, change in changes.items():
+            subentry = entry.subentries[item_id]
+            self.hass.config_entries.async_update_subentry(
+                entry, subentry, data=dict(subentry.data) | dict(change)
+            )
+
+
+SHED_KINDS = (SUBENTRY_LOAD, SUBENTRY_THERMOSTAT)
+
+
+def _shed_items(items: list[Item]) -> list[Item]:
+    """Loads and thermostats in shed order. Ties go as the core breaks them: loads first, then
+    thermostats, each in the order added."""
+    return sorted(
+        (i for i in items if i.type in SHED_KINDS),
+        key=lambda i: (int(i.data.get(CONF_SHED_ORDER, 1)), SHED_KINDS.index(i.type)),
+    )
+
+
+def _chargers(items: list[Item]) -> list[Item]:
+    return [i for i in items if i.type == SUBENTRY_CHARGER]
+
+
+def _labels(chargers: list[Item]) -> dict[str, str]:
+    """A field per charger, named by the charger: the form shows the name as its label."""
+    labels: dict[str, str] = {}
+    for item in chargers:
+        label, n = item.title, 1
+        while label in labels.values():
+            n += 1
+            label = f"{item.title} ({n})"
+        labels[item.id] = label
+    return labels
+
+
+def _row(number: int, name: str, *cells: str) -> str:
+    """A row of the read-only table above an order form."""
+    return "| " + " | ".join([str(number), _cell(name), *cells]) + " |"
+
+
+def _cell(text: str) -> str:
+    """Text for a cell of a Markdown table."""
+    return text.replace("|", "\\|")
 
 
 # ---------------------------------------------------------------- items

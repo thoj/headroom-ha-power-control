@@ -43,6 +43,15 @@
   "options": {
     "step": {
       "init": {
+        "title": "Headroom",
+        "description": "What do you want to change?",
+        "menu_options": {
+          "settings": "Settings",
+          "shed_order": "Shed order",
+          "charger_priority": "Charger priority"
+        }
+      },
+      "settings": {
         "title": "Headroom settings",
         "description": "Pick the meter entities and enter the hour budget. Typical tariff steps are {steps} kWh: the hour budget is usually the top of the step you want to stay in.",
         "data": {
@@ -88,6 +97,20 @@
             }
           }
         }
+      },
+      "shed_order": {
+        "title": "Shed order",
+        "description": "Drag the switches and thermostats into order. The top one is shed first and turned back on last.\n\n| Order | Name | Entity | Rated power |\n|---|---|---|---|\n{rows}",
+        "data": {
+          "shed_order": "Shed order"
+        },
+        "data_description": {
+          "shed_order": "Every load and thermostat stays in the list. To remove one, delete it on the integration's page."
+        }
+      },
+      "charger_priority": {
+        "title": "Charger priority",
+        "description": "1 is the highest priority. Chargers with the same number share the power evenly. Priority set from a dashboard is shown here, and saving replaces it.\n\n| Priority | Name | Current | Car |\n|---|---|---|---|\n{rows}"
       }
     },
     "error": {
@@ -95,7 +118,8 @@
       "bad_energy_unit": "This sensor does not report kWh or Wh.",
       "not_an_hour_counter": "This sensor shows more than 100 kWh, so it is not this hour's import: it is probably the meter's total import. Pick the sensor that counts this hour's import, such as Current hour used.",
       "too_many_peaks": "Pick at most 3 peak sensors.",
-      "invalid": "{error}"
+      "invalid": "{error}",
+      "keep_every_item": "Keep every load and thermostat in the list."
     }
   },
   "config_subentries": {

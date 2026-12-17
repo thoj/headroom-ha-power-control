@@ -43,6 +43,15 @@
   "options": {
     "step": {
       "init": {
+        "title": "Headroom",
+        "description": "Hva vil du endre?",
+        "menu_options": {
+          "settings": "Innstillinger",
+          "shed_order": "Rekkefølge for utkobling",
+          "charger_priority": "Prioritet for ladere"
+        }
+      },
+      "settings": {
         "title": "Innstillinger for Headroom",
         "description": "Velg måleren sine entiteter og skriv inn timebudsjettet. Vanlige trinn i nettleien er {steps} kWh: timebudsjettet er gjerne toppen av trinnet du vil holde deg i.",
         "data": {
@@ -88,6 +97,20 @@
             }
           }
         }
+      },
+      "shed_order": {
+        "title": "Rekkefølge for utkobling",
+        "description": "Dra bryterne og termostatene i rekkefølge. Den øverste kobles ut først og inn igjen sist.\n\n| Rekkefølge | Navn | Entitet | Merkeeffekt |\n|---|---|---|---|\n{rows}",
+        "data": {
+          "shed_order": "Rekkefølge for utkobling"
+        },
+        "data_description": {
+          "shed_order": "Alle laster og termostater blir i listen. For å fjerne en, slett den på siden til integrasjonen."
+        }
+      },
+      "charger_priority": {
+        "title": "Prioritet for ladere",
+        "description": "1 er høyest prioritet. Ladere med samme tall deler effekten likt. Prioritet satt fra et dashbord vises her, og lagring erstatter den.\n\n| Prioritet | Navn | Strøm | Bil |\n|---|---|---|---|\n{rows}"
       }
     },
     "error": {
@@ -95,7 +118,8 @@
       "bad_energy_unit": "Denne sensoren rapporterer ikke kWh eller Wh.",
       "not_an_hour_counter": "Denne sensoren viser mer enn 100 kWh, så den er ikke forbruket denne timen: trolig er den målerens totale forbruk. Velg sensoren som teller forbruket denne timen, for eksempel Current hour used.",
       "too_many_peaks": "Velg høyst 3 sensorer for toppverdier.",
-      "invalid": "{error}"
+      "invalid": "{error}",
+      "keep_every_item": "Behold alle laster og termostater i listen."
     }
   },
   "config_subentries": {

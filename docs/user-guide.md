@@ -56,7 +56,24 @@ Without HACS, copy `custom_components/headroom/` into your Home Assistant
    - **Thermostats:** a climate entity, its rated power, and how far to turn it down.
 
 Change any item later with its **⋮ > Reconfigure**, and the global settings with
-**Configure**. Headroom reloads with the new settings at once.
+**Configure > Settings**. Headroom reloads with the new settings at once. Until there are two
+loads, thermostats or chargers to put in order, **Configure** opens the settings directly.
+
+### Shed order and charger priority
+
+**Configure** shows both orders in one place, so you do not need to open each item:
+
+- **Shed order** lists every load and thermostat in one list. Drag them into order: the top
+  one is shed first and turned back on last. A table above the list shows each item's name,
+  entity and rated power. Every item stays in the list; to remove one, delete it on the
+  integration page. Saving numbers them 1, 2, 3 in that order.
+- **Charger priority** has one number per charger, with a table of their current and linked
+  car. 1 is the highest priority, and chargers with the same number share the power evenly.
+  The form shows the priority in use, including one set from a dashboard, and saving replaces
+  it.
+
+Each item's own **Reconfigure** form still has its shed order or priority, and a new item goes
+last.
 
 ### Other chargers
 
@@ -109,7 +126,7 @@ room.
 
 ### Dry run
 
-**Configure > Dry run** makes Headroom calculate and log every action without sending
+**Configure > Settings > Dry run** makes Headroom calculate and log every action without sending
 anything to chargers, loads or thermostats. Notifications are still sent. The status shows
 **Dry run** while it is on. Leave it on for a day or two and read the log (below).
 
@@ -119,7 +136,7 @@ so a reduction can be followed by more, smaller ones.
 
 ### Advanced: budget window
 
-At the bottom of **Configure**, the folded **Advanced** section holds the budget window
+At the bottom of **Configure > Settings**, the folded **Advanced** section holds the budget window
 length. Leave it at 60 minutes; shorter windows are for tests only.
 
 ## Entities
