@@ -181,6 +181,7 @@ def circuit_command(
     want = safety_currents(circuit, cst.phases)
     net = config.safety_net
     ttl = _minutes(config.circuit_ttl) if net else 0
+    routine = False
     if phase_reason is not None:
         reason = phase_reason
     elif cst.resend_reason is not None and (net or cst.sent_a is not None):
@@ -191,6 +192,7 @@ def circuit_command(
         reason = f"Circuit limit for {circuit.name} set to {_amps(want)}"
     elif net and cst.sent_at is not None and now - cst.sent_at >= _renew_age(config):
         reason = f"Safety net renewed for {circuit.name}: {_amps(want)} for {ttl} min"  # U8
+        routine = True
     else:
         cst.resend_reason = None
         return None
@@ -198,4 +200,4 @@ def circuit_command(
         cst.resend_reason = None
         return None  # U10: a circuit never moved to 1 phase needs nothing.
     cst.sent_a, cst.sent_at, cst.resend_reason = want, now, None
-    return SetCircuitLimit(circuit.id, charger_id, want, ttl, reason)
+    return SetCircuitLimit(circuit.id, charger_id, want, ttl, reason, routine=routine)

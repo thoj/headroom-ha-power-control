@@ -491,10 +491,12 @@
         }
       },
       "energy_needed": {
-        "name": "Energy needed"
-      },
-      "finish_time": {
-        "name": "Expected finish"
+        "name": "Energy needed",
+        "state_attributes": {
+          "finish": {
+            "name": "Expected finish"
+          }
+        }
       },
       "deadline": {
         "name": "Deadline",

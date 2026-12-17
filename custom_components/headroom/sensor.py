@@ -24,7 +24,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DOMAIN, SUBENTRY_CAR, SUBENTRY_CHARGER, SUBENTRY_THERMOSTAT
+from .const import SUBENTRY_CAR, SUBENTRY_CHARGER, SUBENTRY_THERMOSTAT
 from .entity import HeadroomEntity, add_per_item
 
 if TYPE_CHECKING:
@@ -34,7 +34,12 @@ STATUS_WORDS = ["off", "dry_run", "safe_mode", "over_budget", "shedding", "limit
 CHARGER_STATES = ["charging", "limited", "paused", "waiting", "done", "idle", "excluded", "off"]
 DEADLINES = ["no_plan", "on_track", "at_risk", "will_miss"]
 # Sensors earlier versions had. Their registry entries are removed so they do not linger.
-REMOVED_HOME_SENSORS = ("hour_ends",)  # Now the hour_ends attribute of energy_this_hour.
+# A timestamp sensor has no unit, so Activity lists every change to it: these became
+# attributes of a sensor with a unit, which Activity leaves out.
+REMOVED_SENSORS = (
+    "hour_ends",  # The hour_ends attribute of energy_this_hour.
+    "finish_time",  # The finish attribute of a car's energy_needed (S11).
+)
 
 
 def _key(text: str) -> str:
@@ -100,6 +105,14 @@ def _hour_ends(rt: HeadroomRuntime, _item: str) -> dict[str, Any]:
     # entry for every change, which here would be one each hour.
     ends = None if rt.status is None else rt.status.window_end
     return {"hour_ends": None if ends is None else ends.isoformat()}
+
+
+def _finish(rt: HeadroomRuntime, item: str) -> dict[str, Any]:
+    # An attribute, not a timestamp sensor: the estimate moves whenever a charger's current
+    # changes, and each change of a sensor with no unit is an entry in Activity.
+    view = None if rt.status is None else rt.status.cars.get(item)
+    finish = None if view is None else view.finish_at
+    return {"finish": None if finish is None else finish.isoformat()}
 
 
 def _kwh(**kw: Any) -> dict[str, Any]:
@@ -203,11 +216,7 @@ CAR_SENSORS = (
         key="energy_needed",
         **_kwh(),
         value=_view("cars", lambda v: round(v.energy_needed_kwh, 2)),
-    ),
-    HeadroomSensorDescription(
-        key="finish_time",
-        device_class=SensorDeviceClass.TIMESTAMP,
-        value=_view("cars", lambda v: v.finish_at),
+        attributes=_finish,
     ),
     HeadroomSensorDescription(
         key="deadline",
@@ -265,8 +274,8 @@ async def async_setup_entry(
 ) -> None:
     """Set up the sensors."""
     registry = er.async_get(hass)
-    for key in REMOVED_HOME_SENSORS:
-        old = registry.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_home_{key}")
-        if old is not None:
-            registry.async_remove(old)
+    removed = tuple(f"_{key}" for key in REMOVED_SENSORS)
+    for reg in er.async_entries_for_config_entry(registry, entry.entry_id):
+        if reg.domain == "sensor" and reg.unique_id.endswith(removed):
+            registry.async_remove(reg.entity_id)
     add_per_item(hass, entry, async_add_entities, _make)

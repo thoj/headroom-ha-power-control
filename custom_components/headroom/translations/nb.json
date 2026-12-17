@@ -491,10 +491,12 @@
         }
       },
       "energy_needed": {
-        "name": "Energi som trengs"
-      },
-      "finish_time": {
-        "name": "Forventet ferdig"
+        "name": "Energi som trengs",
+        "state_attributes": {
+          "finish": {
+            "name": "Forventet ferdig"
+          }
+        }
       },
       "deadline": {
         "name": "Frist",

@@ -130,7 +130,7 @@ Headroom adds one device for the home and one for each charger, car, load and th
 | --- | --- |
 | Headroom | Status, energy this hour, projected hour use, effective hour budget, headroom power, tariff step, month average and the three month peaks, last action; **hour budget**, **budget mode**, **Headroom control** (the master switch) |
 | Charger | State, allocated current, phases in use; **priority**, **charge now**, **excluded** |
-| Car | State of charge and where it came from, energy needed, expected finish, deadline; **target charge**, **ready by**, **assumed state of charge** |
+| Car | State of charge and where it came from, energy needed (with the expected finish), deadline; **target charge**, **ready by**, **assumed state of charge** |
 | Load | Shed |
 | Thermostat | Turned down, target to restore |
 
@@ -219,7 +219,6 @@ cards:
     entities:
       - sensor.tesla_state_of_charge
       - sensor.tesla_deadline
-      - sensor.tesla_expected_finish
       - number.tesla_target_charge
       - time.tesla_ready_by
   - type: conditional

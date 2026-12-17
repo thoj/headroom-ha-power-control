@@ -225,6 +225,18 @@ def test_U6_safety_net_set_at_once_and_renewed_before_it_runs_out() -> None:
     assert sent[0][1].ttl_minutes == 15
     assert sent[0][1].reason == "Safety net set for Garage: 16/16/16 A for 15 min"
     assert sent[1][1].reason == "Safety net renewed for Garage: 16/16/16 A for 15 min"
+    assert not sent[0][1].routine
+    assert sent[1][1].routine
+
+
+def test_N4_a_renewal_is_not_the_last_action() -> None:
+    bay = Bay(cfg(), 2000)
+    bay.run(1)
+    first = bay.state.last_reason
+    assert first == "Safety net set for Garage: 16/16/16 A for 15 min"
+    bay.run(30)
+    assert len(bay.circuit_sent()) == 4  # renewed three times
+    assert bay.state.last_reason == first
 
 
 def test_U8_renewal_is_the_only_update_when_nothing_changes() -> None:

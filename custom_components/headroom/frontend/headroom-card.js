@@ -177,14 +177,14 @@ export function model(hass, config = {}, now = new Date()) {
       const real = hass.states[car.soc_source]?.state === "real";
       const soc = num(hass, car.state_of_charge);
       const target = num(hass, car.target_charge);
-      const finish = hass.states[car.finish_time];
+      const finish = hass.states[car.energy_needed]?.attributes?.finish;
       const readyBy = hass.states[car.deadline]?.attributes?.ready_by;
       let carLine = null;
       if (soc !== null) {
         const socText = Math.round(soc);
         if (real && target !== null) {
           carLine = t.of_target(socText, Math.round(target));
-          if (usable(finish)) carLine += ` · ${t.done_at(clock(hass, finish.state))}`;
+          if (finish) carLine += ` · ${t.done_at(clock(hass, finish))}`;
         } else {
           carLine = t.assumed(socText);
           if (readyBy) carLine += ` · ${t.ready_by(clock(hass, readyBy))}`;

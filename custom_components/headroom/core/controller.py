@@ -182,7 +182,12 @@ def step(config: ControlConfig, state: ControlState, readings: Readings) -> Step
         commands.append(Notify(f"Nothing more can be reduced: {ctx.against_budget()}"))
 
     note_commands(config, st, commands, now)
-    reasons = [c.reason for c in commands if not isinstance(c, Notify)]
+    # A routine renewal is logged, but would push the last real action out of sight (N4).
+    reasons = [
+        c.reason
+        for c in commands
+        if not isinstance(c, Notify) and not (isinstance(c, SetCircuitLimit) and c.routine)
+    ]
     if reasons:
         st.last_reason = reasons[-1]
 
