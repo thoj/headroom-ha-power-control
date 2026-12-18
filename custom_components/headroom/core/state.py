@@ -339,6 +339,9 @@ class ControlState:
     # K6: the last usable meter reading, held through a short dropout. Not stored: after a
     # restart there is nothing to hold.
     last_meter: MeterReading | None = field(default=None, compare=False)
+    # K2: the meter sample the house load is worked out from, and what the addon's chargers
+    # and loads drew when that sample was first seen. Not stored, like the reading.
+    meter_pair: tuple[datetime, float] | None = field(default=None, compare=False)
 
     def copy(self) -> ControlState:
         """A copy safe to change without touching this one. Cheap: tuples are shared."""

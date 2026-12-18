@@ -107,6 +107,7 @@ class HeadroomRuntime:
         self._listeners: list[Callable[[], None]] = []
         self._unsubs: list[Callable[[], None]] = []
         self._last_step = 0.0
+        self._started_at = dt_util.utcnow()
         self.config_error: str | None = None
 
     # ------------------------------------------------------------ lifecycle
@@ -117,6 +118,7 @@ class HeadroomRuntime:
             self._restore(data)
         self._learn_circuits()
         await self._send_setup()
+        self._started_at = dt_util.utcnow()
         self._unsubs.append(
             async_track_time_interval(self.hass, self._on_timer, STEP_INTERVAL, name="Headroom")
         )
@@ -345,14 +347,28 @@ class HeadroomRuntime:
             },
         )
 
+    def _waiting_for_meter(self, readings: Readings) -> bool:
+        """K6: after a start, the meter's first reading is waited for up to the meter timeout.
+
+        The last reading is not kept over a restart, so a meter reader that is not back yet
+        would otherwise start safe mode at the first step: on the real home, 2026-12-17, a
+        restart dropped Venstre from 14 A to 6 A for a minute. Until the reading comes or the
+        timeout passes, nothing is decided and the chargers keep the limits they have.
+        """
+        if readings.meter is not None or self.state.last_meter is not None:
+            return False
+        return readings.now - self._started_at <= self.config.meter_timeout
+
     async def async_step(self) -> None:
         """Run one control step and send what it decides."""
         async with self._lock:
-            self._last_step = monotonic.monotonic()
             if self._learn_circuits():
                 await self._send_setup()
             try:
                 readings = self.read(dt_util.now())
+                if self._waiting_for_meter(readings):
+                    return  # Not a step: the meter's first reading then steps at once.
+                self._last_step = monotonic.monotonic()
                 if self.dry_run:  # N8: the chargers as they would be, had they obeyed.
                     readings = as_obeyed(self.state, readings)
                 result = step(self.config, self.state, readings)

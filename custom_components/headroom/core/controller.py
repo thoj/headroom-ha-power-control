@@ -65,7 +65,15 @@ from .model import (
 )
 from .notices import notice_not_charging, notice_smart_charging
 from .others import log_limit_changes, note_commands, notice_other_service
-from .plan import GROUP_AT_RISK, GROUP_CHARGE_NOW, GROUP_NORMAL, Context, Plan, circuit_cap_a
+from .plan import (
+    GROUP_AT_RISK,
+    GROUP_CHARGE_NOW,
+    GROUP_NORMAL,
+    GROUP_SATISFIED,
+    Context,
+    Plan,
+    circuit_cap_a,
+)
 from .sessions import idle_car, update_car
 from .shed import Item, classify, may_restore, restore, shed
 from .state import ChargerState, ControlState
@@ -133,7 +141,18 @@ def step(config: ControlConfig, state: ControlState, readings: Readings) -> Step
     # K2, K7: offline chargers, and loads the addon may not touch now, count as house load.
     controlled_w = sum(r.power_w for r in managed.values())
     controlled_w += sum(i.power_w for i in items if i.controllable)
-    house = house_load_w(power_w, controlled_w)
+    # K2: the meter reports every 10 s or so, the chargers and switches as they change. Until
+    # the meter reports again, its value is set against what was drawn when it was read, not
+    # against a draw that has changed since: at 22:00 on 2026-12-17 the real home's chargers
+    # read 0 W six seconds before the meter dropped, so for one step their 7 kW looked like
+    # house load and Venstre was paused for nothing.
+    paired_w = controlled_w
+    if meter is not None:
+        pair = st.meter_pair
+        if pair is None or pair[0] != meter.updated_at:
+            pair = st.meter_pair = (meter.updated_at, controlled_w)
+        paired_w = pair[1]
+    house = house_load_w(power_w, paired_w)
 
     if headroom > 0:
         st.headroom_positive_since = st.headroom_positive_since or now
@@ -562,6 +581,18 @@ def _decide(
             # has taken over starting and stopping again (O6, O7).
             cs.paused_by_us, cs.paused_at = False, None
         notice_other_service(charger, reading, cs, now, commands)
+        if (
+            reading.status is ChargerStatus.CONNECTED
+            and plan.group == GROUP_SATISFIED
+            and not cs.paused_by_us
+            and reading.power_w < NOT_DRAWING_W
+        ):
+            # C16, S7: a car that is done or at its target, and draws nothing, is done even
+            # when the charger calls it waiting again. On the real home, at 00:59 on
+            # 2026-12-18, Easee turned the full Tesla's "completed" into "awaiting start", and
+            # the room kept for it to start shed the dehumidifier. If the car starts drawing
+            # it is a charging car again, and shares as before.
+            reading = plan.reading = replace(reading, status=ChargerStatus.DONE)
         waiting = reading.status in (ChargerStatus.CONNECTED, ChargerStatus.DONE)
         if limits_only and reading.status is ChargerStatus.CONNECTED and not cs.paused_by_us:
             # A car can stop for a few seconds and start again by itself (Høyre's did, often,

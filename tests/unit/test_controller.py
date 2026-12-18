@@ -618,3 +618,35 @@ def test_U4_after_a_resume_the_same_limit_again_is_not_a_resend() -> None:
     commands = [c for _, c in sent]
     assert [type(c) for c in commands] == [ResumeCharger, SetChargerLimit]
     assert commands[1].current_a == 9
+
+
+def test_K2_house_load_pairs_the_meter_with_what_was_drawn_when_it_was_read() -> None:
+    """The real home, 22:00 on 2026-12-17: another service stopped the car, and the charger
+    read 0 W six seconds before the meter, which reports every 10 s, dropped. For one step the
+    car's 7 kW counted as house load, and Venstre was paused: "6 A does not fit"."""
+    cfg = config(10.0)
+    read_at = T0 + timedelta(seconds=1)  # 18:00:01, the first seconds of the hour.
+    first = step(cfg, ControlState(), readings(read_at, 8700, {"g": charging(16, 7000)}))
+    assert first.status.house_w == pytest.approx(1700)
+    stopped = ChargerReading(status=ChargerStatus.CONNECTED, power_w=0.0, reported_limit_a=16)
+    # 18:00:09: the same meter sample, but the charger already reads 0 W.
+    later = step(
+        cfg,
+        first.state,
+        readings(T0 + 9 * timedelta(seconds=1), 8700, {"g": stopped}, meter_at=read_at),
+    )
+    assert later.status.house_w == pytest.approx(1700)  # Not 8700.
+    assert not [c for c in later.commands if isinstance(c, PauseCharger)]
+    # The next sample shows the car gone, and is set against the charger's 0 W.
+    fresh = step(cfg, later.state, readings(T0 + 11 * timedelta(seconds=1), 1700, {"g": stopped}))
+    assert fresh.status.house_w == pytest.approx(1700)
+
+
+def test_K2_a_car_that_starts_before_the_meter_shows_it_is_not_taken_off_the_house() -> None:
+    cfg = config(10.0)
+    waiting = ChargerReading(status=ChargerStatus.CONNECTED, power_w=0.0, reported_limit_a=16)
+    first = step(cfg, ControlState(), readings(HALF_HOUR, 3000, {"g": waiting}))
+    started = step(
+        cfg, first.state, readings(HALF_HOUR + TEN_S, 3000, {"g": charging(16)}, meter_at=HALF_HOUR)
+    )
+    assert started.status.house_w == pytest.approx(3000)  # Not 3000 less the car's 6.4 kW.

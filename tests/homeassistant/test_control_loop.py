@@ -115,6 +115,53 @@ async def test_K6_an_unavailable_meter_is_safe_mode_not_an_error(
     assert _limits(easee_calls)[-1] == 6  # K6: the fallback is the minimum
 
 
+async def _restart_without_meter(
+    hass: HomeAssistant, meter: dict[str, str], freezer: FrozenDateTimeFactory
+) -> MockConfigEntry:
+    """Home Assistant starts and Headroom loads before the meter reader has reported."""
+    freezer.move_to(_at(17, 30))
+    hass.states.async_set("sensor.ams_p", "unavailable")
+    device_id = add_easee_charger(hass, "Garage", "EH000001", power_kw=6.4, limit_a=16)
+    entry = headroom_entry(hass, meter, [subentry("charger", "Garage", charger_data(device_id))])
+    await _load(hass, entry)
+    return entry
+
+
+async def _ticks(hass: HomeAssistant, freezer: FrozenDateTimeFactory, count: int) -> None:
+    for _ in range(count):
+        freezer.tick(timedelta(seconds=10))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+
+async def test_K6_after_a_start_the_meter_is_waited_for_not_lost(
+    hass: HomeAssistant, meter: dict[str, str], easee_calls: Calls, freezer: FrozenDateTimeFactory
+) -> None:
+    """The real home, 21:43 on 2026-12-17: after a restart Headroom stepped before the reader
+    was back, went into safe mode at once, and cut Venstre from 14 A to 6 A for a minute."""
+    entry = await _restart_without_meter(hass, meter, freezer)
+    await _ticks(hass, freezer, 3)
+    assert entry.runtime_data.status is None  # Nothing decided yet ...
+    assert _limits(easee_calls) == []  # ... and the charger keeps its 16 A.
+    hass.states.async_set("sensor.ams_p", "12000", {"unit_of_measurement": "W"})
+    await hass.async_block_till_done()
+    status = entry.runtime_data.status
+    assert status is not None and not status.safe_mode
+    assert _limits(easee_calls) == [9]  # Controlled as usual, as soon as the meter is back.
+
+
+async def test_K6_a_meter_that_never_comes_after_a_start_is_lost_after_the_timeout(
+    hass: HomeAssistant, meter: dict[str, str], easee_calls: Calls, freezer: FrozenDateTimeFactory
+) -> None:
+    entry = await _restart_without_meter(hass, meter, freezer)
+    await _ticks(hass, freezer, 11)  # 110 s
+    assert entry.runtime_data.status is None
+    await _ticks(hass, freezer, 2)  # past 120 s
+    assert entry.runtime_data.status.safe_mode
+    assert _limits(easee_calls) == [6]
+    assert any("meter lost" in e.reason for e in entry.runtime_data.sender.log)
+
+
 async def test_K7_an_unknown_charger_state_is_skipped_not_an_error(
     hass: HomeAssistant, meter: dict[str, str], easee_calls: Calls, freezer: FrozenDateTimeFactory
 ) -> None:

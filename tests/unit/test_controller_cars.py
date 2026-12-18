@@ -447,3 +447,51 @@ def test_C23_a_done_charger_alone_on_its_circuit_is_left_alone() -> None:
     done = ChargerReading(status=ChargerStatus.DONE, power_w=0.0, reported_limit_a=20.0)
     _, sent, _ = run(cfg(), {"g": done})
     assert not [c for c in sent if isinstance(c, SetChargerLimit)]
+
+
+def test_C16_S7_a_finished_car_its_charger_calls_waiting_again_gets_no_room() -> None:
+    """The real home, 00:59 on 2026-12-18: Easee turned the full Tesla's completed into
+    awaiting start. Room was kept for it to start at its limit, so the dehumidifier was shed
+    and the other charger was cut from 20 A to 6 A for a few minutes."""
+    config = cfg(
+        chargers=(
+            ChargerConfig("g", "Garage", car_id="car", priority=1),
+            ChargerConfig("d", "Drive", priority=2),
+        )
+    )
+    done = ChargerReading(status=ChargerStatus.DONE, power_w=0.0, reported_limit_a=16.0)
+    waiting = replace(done, status=ChargerStatus.CONNECTED)
+    meter = 2000 + 16 * 398  # The house and Drive at 16 A.
+    state, _, _ = run(config, {"g": done, "d": charging(16)}, meter_w=meter, minutes=1)
+    later = T0 + timedelta(minutes=2)
+    _, sent, result = run(
+        config,
+        {"g": waiting, "d": charging(16)},
+        meter_w=meter,
+        start=later,
+        state=state,
+        minutes=2,
+    )
+    assert result.status.chargers["g"].state == "done"
+    assert not [c for c in sent if getattr(c, "charger_id", None) == "d"]  # Drive keeps 16 A.
+    # Drawing again is a charging car again, and it shares as before.
+    _, _, result = run(
+        config,
+        {"g": charging(16), "d": charging(16)},
+        meter_w=meter + 16 * 398,
+        start=later + timedelta(minutes=3),
+        state=state,
+    )
+    assert result.status.chargers["g"].state != "done"
+
+
+def test_C16_a_car_still_short_of_its_target_keeps_its_room_while_waiting() -> None:
+    config = cfg(
+        chargers=(
+            ChargerConfig("g", "Garage", car_id="car", priority=1),
+            ChargerConfig("d", "Drive", priority=2),
+        )
+    )
+    waiting = ChargerReading(status=ChargerStatus.CONNECTED, power_w=0.0, reported_limit_a=16.0)
+    _, _, result = run(config, {"g": waiting, "d": charging(16)}, meter_w=2000 + 16 * 398)
+    assert result.status.chargers["g"].state != "done"

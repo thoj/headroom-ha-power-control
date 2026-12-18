@@ -100,7 +100,7 @@ Each charger has its own settings, and the chargers share the available headroom
 - **C13 (must)** Headroom goes to the highest-priority charger that has a car needing energy, up to its maximum. What is left goes to the next one. Every charger that runs keeps its minimum first, so a lower-priority charger is paused only when even the higher-priority ones are down to their minimum, as the control order below sets out.
 - **C14 (must)** When load must come down, the lowest-priority charger is reduced first.
 - **C15 (must)** Chargers with equal priority split the headroom evenly.
-- **C16 (must)** A charger with no car connected, or a car that has stopped drawing, gets no share. A car drawing less than offered is counted at its real draw after 2 minutes.
+- **C16 (must)** A charger with no car connected, or a car that has stopped drawing, gets no share. A car drawing less than offered is counted at its real draw after 2 minutes. A car that is done or at its target (S7, S9) and draws nothing gets no share even when the charger calls it waiting again, until it draws power (real home, 2026-12-18: Easee turned the full Tesla's completed into awaiting start, and the room kept for it shed the dehumidifier and cut the other charger to 6 A).
 - **C17 (must)** A paused charger stays paused for at least 5 minutes. How often limits are sent is set out under charger updates.
 - **C18 (must)** Each charger has two overrides. Charge now ignores the plan but still respects the hour budget. Excluded makes the addon leave the charger alone and count its draw as ordinary house load.
   - Charge now skips the not-before time (S12) and puts the charger first in the control order, ahead even of cars at risk, so it is reduced only after loads and thermostats are shed. It turns itself off when the cable is unplugged. It does not apply in limits-only mode (O8).
@@ -272,11 +272,11 @@ When there is headroom, it works down this list:
 4. Raise the current on the remaining chargers by priority.
 
 - **K1 (must)** Projected hour use is the energy imported so far this hour, plus current import power times the time left.
-- **K2 (must)** House load that the addon does not control is taken as it is. It is the meter power minus the chargers, the registered loads and the thermostats.
+- **K2 (must)** House load that the addon does not control is taken as it is. It is the meter power minus the chargers, the registered loads and the thermostats, as they drew when that meter value was read. The meter reports every 10 s or so and the chargers as they change, so a draw that changed after the meter's last report is not set against it (real home, 2026-12-17: a charger read 0 W six seconds before the meter dropped, and the car's 7 kW counted as house load for a step).
 - **K3 (must)** A reduction is sent as soon as a meter value shows the projection over budget, without waiting for the next cycle.
 - **K4 (must)** An increase needs headroom that has stayed positive for 60 seconds. Changes are in whole amperes.
 - **K5 (should)** Charger current is not raised in the last 5 minutes of an hour. This avoids a spike that the next hour must cut at once.
-- **K6 (must)** Safe mode starts when the meter is lost. Chargers drop to a fallback current, default their minimum, and loads and thermostats stay as they are.
+- **K6 (must)** Safe mode starts when the meter is lost. Chargers drop to a fallback current, default their minimum, and loads and thermostats stay as they are. After a start, the meter's first value is waited for up to the same timeout, and nothing is decided until it comes (real home, 2026-12-17: Headroom stepped before the reader was back from a restart and went into safe mode at once).
 - **K7 (must)** A charger that stops answering is counted as house load at its last known draw until it returns.
 - **K8 (must)** A master switch turns the addon off. Shed loads are turned back on, thermostats are restored and chargers get their maximum current.
   - Chargers the addon paused are resumed, and every circuit limit goes to the circuit rating on all 3 phases with no time to live, so nothing falls to the offline limit while the addon is off. The offline limit itself stays set. The hour totals and month peaks are still counted. When the switch is turned on again, the safety net and the charger limits are sent again at the next step.

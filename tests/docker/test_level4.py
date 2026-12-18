@@ -27,6 +27,13 @@ def _reductions(home: Home, since: datetime, below: float) -> list[datetime]:
     return found
 
 
+def _below(value: float | None, limit: float, *, inclusive: bool = True) -> bool:
+    """A reading at or below the limit. Not ``(value or 99)``: that turns 0 A into 99."""
+    if value is None:
+        return False
+    return value <= limit if inclusive else value < limit
+
+
 def _window_left_s(home: Home) -> float:
     state = home.ha.state("sensor.headroom_energy_this_hour")
     assert state is not None
@@ -65,7 +72,7 @@ def test_E1_E2_M1_set_up_through_the_api_with_the_meter_from_mqtt(home: Home) ->
     } <= services
     # The charger is held at its 16 A maximum or below, never by a max limit action (C4).
     wait_for(
-        lambda: (home.number("sensor.garage_dynamic_charger_limit") or 99) <= 16, 30, "16 A or less"
+        lambda: _below(home.number("sensor.garage_dynamic_charger_limit"), 16), 30, "16 A or less"
     )
     assert not any("max_limit" in c["service"] for c in home.calls())
     # The card's car link: the charger's state names its car's device.
@@ -160,7 +167,7 @@ def test_G1_G2_a_generic_charger_is_added_and_its_number_lowered(home: Home) -> 
     home.reader.set_house(16000.0)
     wait_for(
         lambda: (
-            (home.number(WALLBOX_LIMIT) or 99) < 16
+            _below(home.number(WALLBOX_LIMIT), 16, inclusive=False)
             or (ha.state(WALLBOX_SWITCH) or {}).get("state") == "off"
         ),
         20,
@@ -198,7 +205,7 @@ def test_U6_U7_the_circuit_falls_to_its_offline_limit_when_headroom_stops(home: 
     )
     assert time.monotonic() - stopped <= 35  # 15 minutes of 2 s, after the last renewal.
     assert circuit["attributes"]["currents"] == [6, 6, 6]  # U7: the chargers' minimum.
-    wait_for(lambda: (home.number("sensor.garage_current") or 99) <= 6, 15, "the charger at 6 A")
+    wait_for(lambda: _below(home.number("sensor.garage_current"), 6), 15, "the charger at 6 A")
 
 
 def test_N5_home_assistant_reports_nothing_deprecated_in_headroom(ha: Instance) -> None:
