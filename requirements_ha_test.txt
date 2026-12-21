@@ -3,4 +3,7 @@
 # 2026.10.4, the oldest release Headroom supports, on Python 3.14. It turns calls Home
 # Assistant has deprecated into errors.
 pytest-homeassistant-custom-component==0.13.375
+# habluetooth 10 (2026-12-20) drops util.recover_adapter, which the framework above patches in
+# every test, so every test errors at setup.
+habluetooth<10
 pyyaml
