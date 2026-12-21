@@ -158,9 +158,11 @@ class EaseeCharger(BoundCharger):
         if status_state is None or status_state.state in UNUSABLE or not online:
             return ChargerReading(status=ChargerStatus.UNAVAILABLE, online=False)
         status = EASEE_STATUS.get(status_state.state.lower(), ChargerStatus.CONNECTED)
+        power = hass.states.get(self.power)
         return ChargerReading(
             status=status,
-            power_w=number(hass.states.get(self.power), POWER_UNITS) or 0.0,
+            power_w=number(power, POWER_UNITS) or 0.0,
+            power_changed_at=power.last_changed if power is not None else None,
             reported_limit_a=number(self.get(hass, "dynamic_limit")),
             online=status is not ChargerStatus.UNAVAILABLE,
             session_energy_kwh=number(self.get(hass, "session_energy"), ENERGY_UNITS),

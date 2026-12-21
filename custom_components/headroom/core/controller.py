@@ -9,7 +9,7 @@ from the bottom of that order and restores from the top.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
@@ -52,6 +52,7 @@ from .model import (
     Command,
     ControlConfig,
     ControlMode,
+    MeterReading,
     Notify,
     PauseCharger,
     Readings,
@@ -76,7 +77,7 @@ from .plan import (
 )
 from .sessions import idle_car, update_car
 from .shed import Item, classify, may_restore, restore, shed
-from .state import ChargerState, ControlState
+from .state import ChargerState, ControlState, Draw
 from .window import advance_window, energy_so_far, update_month
 
 _ACTIVE = (ChargerStatus.CHARGING, ChargerStatus.CONNECTED)
@@ -139,20 +140,7 @@ def step(config: ControlConfig, state: ControlState, readings: Readings) -> Step
         config, st, readings.loads, readings.thermostats, now, start + window, commands
     )
     # K2, K7: offline chargers, and loads the addon may not touch now, count as house load.
-    controlled_w = sum(r.power_w for r in managed.values())
-    controlled_w += sum(i.power_w for i in items if i.controllable)
-    # K2: the meter reports every 10 s or so, the chargers and switches as they change. Until
-    # the meter reports again, its value is set against what was drawn when it was read, not
-    # against a draw that has changed since: at 22:00 on 2026-12-17 the real home's chargers
-    # read 0 W six seconds before the meter dropped, so for one step their 7 kW looked like
-    # house load and Venstre was paused for nothing.
-    paired_w = controlled_w
-    if meter is not None:
-        pair = st.meter_pair
-        if pair is None or pair[0] != meter.updated_at:
-            pair = st.meter_pair = (meter.updated_at, controlled_w)
-        paired_w = pair[1]
-    house = house_load_w(power_w, paired_w)
+    house = _house_w(config, st, readings, meter, power_w, managed, items, now)
 
     if headroom > 0:
         st.headroom_positive_since = st.headroom_positive_since or now
@@ -534,6 +522,67 @@ def _let_go(
     for item in items:
         if item.ss.shed:
             commands.append(restore(item, now, why.lower()))
+
+
+def _house_w(
+    config: ControlConfig,
+    st: ControlState,
+    readings: Readings,
+    meter: MeterReading | None,
+    power_w: float,
+    managed: Mapping[str, ChargerReading],
+    items: Sequence[Item],
+    now: datetime,
+) -> float:
+    """K2: the meter less what the addon's chargers and loads drew when it was read.
+
+    The meter reports every 10 s or so, the chargers and switches as they change. A draw that
+    changed after the meter's sample is not set against it: the draw from before the change
+    is. Whether it changed after is told by the entities' own times where they give them,
+    and otherwise by which step first saw each. On the real home at 22:00 on 2026-12-17, and
+    again at 20:37 on 2026-12-18, another service stopped the car and the charger read 0 W
+    just after the meter's sample: the car's 7 to 9 kW looked like house load for a step, and
+    Venstre was paused for nothing.
+    """
+    now_w: dict[str, tuple[float, bool, datetime | None]] = {}
+    for charger in config.chargers:
+        if (r := readings.chargers.get(charger.id)) is not None:
+            now_w[f"charger:{charger.id}"] = (r.power_w, charger.id in managed, r.power_changed_at)
+    for item in items:
+        source = (readings.loads if item.kind == "load" else readings.thermostats).get(item.id)
+        changed_at = source.power_changed_at if source is not None else None
+        now_w[f"{item.kind}:{item.id}"] = (item.power_w, item.controllable, changed_at)
+    draws: dict[str, Draw] = {}
+    for key, (watts, counted, changed_at) in now_w.items():
+        last = st.draws.get(key)
+        if last is None:
+            draws[key] = Draw(watts, counted, watts, counted)
+        elif watts != last.power_w:
+            draws[key] = Draw(watts, counted, last.power_w, last.counted, changed_at, now)
+        else:
+            draws[key] = last._replace(counted=counted)
+    st.draws = draws
+    if meter is None:
+        return house_load_w(power_w, sum(d.power_w for d in draws.values() if d.counted))
+    read_at = meter.updated_at
+    seen = st.meter_seen
+    if seen is None or seen[0] != read_at:
+        seen = st.meter_seen = (read_at, now)
+    seen_at = seen[1]
+
+    def when_read(draw: Draw) -> float:
+        """What the meter's sample has of this draw, if the addon counts it out."""
+        if draw.seen_at is None:
+            after = False
+        elif draw.changed_at is not None:  # The entity's own time for the change.
+            after = read_at < draw.changed_at
+        else:
+            after = seen_at < draw.seen_at
+        if after:
+            return draw.before_w if draw.before_counted else 0.0
+        return draw.power_w if draw.counted else 0.0
+
+    return house_load_w(power_w, sum(when_read(d) for d in draws.values()))
 
 
 def _is_online(reading: ChargerReading) -> bool:

@@ -83,11 +83,13 @@ class GenericCharger(BoundCharger):
         limit = number(hass.states.get(self.limit))
         if limit is None:  # K7: the number is how it is controlled.
             return ChargerReading(status=ChargerStatus.UNAVAILABLE, online=False)
-        power_w = number(hass.states.get(self.power), POWER_UNITS) or 0.0
+        power = hass.states.get(self.power)
+        power_w = number(power, POWER_UNITS) or 0.0
         status = self._status(hass, power_w >= NOT_DRAWING_W)
         return ChargerReading(
             status=status,
             power_w=power_w,
+            power_changed_at=power.last_changed if power is not None else None,
             reported_limit_a=limit,
             online=status is not ChargerStatus.UNAVAILABLE,
         )

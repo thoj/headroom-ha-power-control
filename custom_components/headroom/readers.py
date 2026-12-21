@@ -93,7 +93,12 @@ def read_load(hass: HomeAssistant, data: Mapping[str, Any]) -> LoadReading:
     """L9: ``is_on`` is None while the switch is unavailable."""
     state = hass.states.get(str(data[CONF_ENTITY]))
     is_on = None if state is None or state.state not in ("on", "off") else state.state == "on"
-    return LoadReading(is_on=is_on, power_w=_power(hass, data))
+    power = _power_state(hass, data)
+    return LoadReading(
+        is_on=is_on,
+        power_w=number(power, POWER_UNITS),
+        power_changed_at=_latest(state, power),
+    )
 
 
 def read_thermostat(hass: HomeAssistant, data: Mapping[str, Any]) -> ThermostatReading:
@@ -102,18 +107,26 @@ def read_thermostat(hass: HomeAssistant, data: Mapping[str, Any]) -> ThermostatR
     if state is None or state.state in UNUSABLE:
         return ThermostatReading(hvac_mode="", target_c=None, available=False)
     action = state.attributes.get("hvac_action")
+    power = _power_state(hass, data)
     return ThermostatReading(
         hvac_mode=state.state,
         target_c=_float(state.attributes.get("temperature")),
         room_c=_float(state.attributes.get("current_temperature")),
         heating=None if action is None else action == "heating",
-        power_w=_power(hass, data),
+        power_w=number(power, POWER_UNITS),
+        # Without a power entity the draw follows hvac_action, an attribute: last_updated.
+        power_changed_at=power.last_changed if power is not None else state.last_updated,
     )
 
 
-def _power(hass: HomeAssistant, data: Mapping[str, Any]) -> float | None:
+def _power_state(hass: HomeAssistant, data: Mapping[str, Any]) -> State | None:
     entity_id = data.get(CONF_ITEM_POWER)
-    return number(hass.states.get(entity_id), POWER_UNITS) if entity_id else None
+    return hass.states.get(entity_id) if entity_id else None
+
+
+def _latest(*states: State | None) -> datetime | None:
+    """K2: when the latest of these entities last changed, the time a draw moved."""
+    return max((s.last_changed for s in states if s is not None), default=None)
 
 
 def _float(value: Any) -> float | None:

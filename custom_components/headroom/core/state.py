@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import Any, NamedTuple
 
 from .model import MeterReading
 
@@ -298,6 +298,17 @@ class ShedState:
         )
 
 
+class Draw(NamedTuple):
+    """K2: one charger's, load's or thermostat's draw, and its last change."""
+
+    power_w: float
+    counted: bool  # Counted out of the house load now: the addon controls it.
+    before_w: float  # The draw before the last change,
+    before_counted: bool  # and whether it was counted out then.
+    changed_at: datetime | None = None  # The entity's time for the change, if it gives one.
+    seen_at: datetime | None = None  # The step that first saw it; None: no change yet.
+
+
 @dataclass
 class ControlState:
     """Everything the controller remembers between steps.
@@ -339,9 +350,12 @@ class ControlState:
     # K6: the last usable meter reading, held through a short dropout. Not stored: after a
     # restart there is nothing to hold.
     last_meter: MeterReading | None = field(default=None, compare=False)
-    # K2: the meter sample the house load is worked out from, and what the addon's chargers
-    # and loads drew when that sample was first seen. Not stored, like the reading.
-    meter_pair: tuple[datetime, float] | None = field(default=None, compare=False)
+    # K2: the meter sample in use and the step that first saw it; and for each charger, load
+    # and thermostat its draw, its draw before its last change, when that change happened
+    # (the entity's own time, if it gives one) and the step that first saw it. Not stored,
+    # like the reading. Replaced each step, never changed in place.
+    meter_seen: tuple[datetime, datetime] | None = field(default=None, compare=False)
+    draws: dict[str, Draw] = field(default_factory=dict, compare=False)
 
     def copy(self) -> ControlState:
         """A copy safe to change without touching this one. Cheap: tuples are shared."""

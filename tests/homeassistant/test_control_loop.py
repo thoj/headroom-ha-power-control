@@ -452,3 +452,32 @@ async def test_S13_C19_an_easee_charger_gives_its_reason_and_smart_charging(
     assert (reading.reason, reading.smart_charging) == ("limited_by_charger_max_limit", True)
     hass.states.async_set("switch.garage_smart_charging", "unavailable")
     assert charger.read(hass).smart_charging is None
+
+
+async def test_K2_readings_carry_when_each_draw_last_changed(
+    hass: HomeAssistant, meter: dict[str, str], freezer: FrozenDateTimeFactory
+) -> None:
+    """The core sets a meter sample against the draws from before any change that came after
+    it: the charger's power entity, a switch or its power entity, or a thermostat's action."""
+    from custom_components.headroom.readers import read_load, read_thermostat
+
+    entry = await _garage(hass, meter, freezer)
+    (charger,) = entry.runtime_data.chargers.values()
+    freezer.move_to(_at(17, 30, 20))
+    hass.states.async_set("sensor.garage_power", "0", {"unit_of_measurement": "kW"})
+    assert charger.read(hass).power_changed_at == _at(17, 30, 20)
+
+    freezer.move_to(_at(17, 30, 30))
+    hass.states.async_set("switch.heater", "on")
+    hass.states.async_set("sensor.heater_power", "2000", {"unit_of_measurement": "W"})
+    freezer.move_to(_at(17, 30, 40))
+    hass.states.async_set("sensor.heater_power", "0", {"unit_of_measurement": "W"})
+    load = read_load(hass, {"entity_id": "switch.heater", "power_entity": "sensor.heater_power"})
+    assert (load.power_w, load.power_changed_at) == (0.0, _at(17, 30, 40))
+    assert read_load(hass, {"entity_id": "switch.heater"}).power_changed_at == _at(17, 30, 30)
+
+    hass.states.async_set("climate.hall", "heat", {"hvac_action": "idle", "temperature": 21})
+    freezer.move_to(_at(17, 30, 50))
+    hass.states.async_set("climate.hall", "heat", {"hvac_action": "heating", "temperature": 21})
+    hall = read_thermostat(hass, {"entity_id": "climate.hall"})
+    assert (hall.heating, hall.power_changed_at) == (True, _at(17, 30, 50))

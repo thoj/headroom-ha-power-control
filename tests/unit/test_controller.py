@@ -11,6 +11,8 @@ from custom_components.headroom.core import (
     ChargerStatus,
     ControlMode,
     ControlState,
+    LoadConfig,
+    LoadReading,
     Notify,
     PauseCharger,
     ResumeCharger,
@@ -640,6 +642,78 @@ def test_K2_house_load_pairs_the_meter_with_what_was_drawn_when_it_was_read() ->
     # The next sample shows the car gone, and is set against the charger's 0 W.
     fresh = step(cfg, later.state, readings(T0 + 11 * timedelta(seconds=1), 1700, {"g": stopped}))
     assert fresh.status.house_w == pytest.approx(1700)
+
+
+def test_K2_a_meter_sample_from_before_the_charger_changed_is_set_against_the_old_draw() -> None:
+    """The real home, 20:37 on 2026-12-18, on 0.6.1: Tibber stopped the car, and its charger
+    read 0 W at 20:37:20. The step at 20:37:21 first saw the meter's 20:37:12 sample, which
+    still had the car in it: set against the charger's 0 W, the car's 9 kW looked like house
+    load, and Venstre was paused: "6 A does not fit". The entities' own times tell which
+    came first."""
+    cfg = config(10.0)
+    at = T0 + timedelta(minutes=37)
+    second = timedelta(seconds=1)
+    stopped = ChargerReading(
+        status=ChargerStatus.CONNECTED,
+        power_w=0.0,
+        reported_limit_a=4,
+        power_changed_at=at + 20 * second,
+    )
+    state = ControlState()
+    seen = []
+    for step_s, meter_w, meter_s, charger in (
+        (11, 12636, 2, charging(13, 9133)),
+        (21, 12636, 12, stopped),  # The sample is from before the charger read 0 W.
+        (31, 7518, 22, stopped),  # From after: half way down.
+        (41, 3275, 32, stopped),
+    ):
+        result = step(
+            cfg,
+            state,
+            readings(
+                at + step_s * second,
+                meter_w,
+                {"g": charger},
+                hour_kwh=4.0,
+                meter_at=at + meter_s * second,
+            ),
+        )
+        state = result.state
+        assert not [c for c in result.commands if isinstance(c, PauseCharger)], step_s
+        seen.append(round(result.status.house_w))
+    assert seen == [3503, 3503, 7518, 3275]
+
+
+def test_K2_a_load_that_switched_itself_off_after_the_meter_sample_is_not_house_load() -> None:
+    """A water heater's own thermostat turns it off between the meter's sample and the step;
+    a draw that changed before the sample is set against it as it is now."""
+    heater = LoadConfig("h", "Water heater", 2000)
+    cfg = config(10.0, loads=(heater,))
+    on = {"h": LoadReading(True, 2000.0)}
+    first = step(cfg, ControlState(), replace(readings(HALF_HOUR, 5000), loads=on))
+    assert first.status.house_w == pytest.approx(3000)
+    off_late = {"h": LoadReading(False, 0.0, power_changed_at=HALF_HOUR + 8 * timedelta(seconds=1))}
+    later = step(
+        cfg,
+        first.state,
+        replace(
+            readings(HALF_HOUR + TEN_S, 5000, meter_at=HALF_HOUR + 5 * timedelta(seconds=1)),
+            loads=off_late,
+        ),
+    )
+    assert later.status.house_w == pytest.approx(3000)  # Not 5000.
+    off_early = {
+        "h": LoadReading(False, 0.0, power_changed_at=HALF_HOUR + 2 * timedelta(seconds=1))
+    }
+    early = step(
+        cfg,
+        first.state,
+        replace(
+            readings(HALF_HOUR + TEN_S, 3000, meter_at=HALF_HOUR + 5 * timedelta(seconds=1)),
+            loads=off_early,
+        ),
+    )
+    assert early.status.house_w == pytest.approx(3000)  # The sample already shows it off.
 
 
 def test_K2_a_car_that_starts_before_the_meter_shows_it_is_not_taken_off_the_house() -> None:
