@@ -1,6 +1,8 @@
 """Send the core's commands as Home Assistant actions (the write side).
 
-Every command is logged with its reason (N4) and kept in the reason log. In dry run (N8)
+Every command is logged with its reason (N4) and kept in the reason log, except a routine
+safety-net renewal that went through: only the latest of those is kept, so they do not push
+real actions out of the log. In dry run (N8)
 nothing goes to chargers, loads or thermostats; notifications are still sent, since they
 only tell the user. The two maximum limit actions are refused here as well as never made
 (C4). A failed call is logged and does not stop the others: the core reads the result back
@@ -25,6 +27,7 @@ from .const import CONF_ENTITY
 from .core import (
     Command,
     Notify,
+    SetCircuitLimit,
     SetThermostat,
     TurnOffLoad,
     TurnOnLoad,
@@ -78,6 +81,7 @@ class Sender:
         self._items = items  # load and thermostat subentry data by id
         self._notify = notify_target
         self.log: deque[LogEntry] = deque(maxlen=LOG_KEPT)
+        self.last_renewal: LogEntry | None = None  # N4: routine renewals are not in the log
 
     def call_for(self, command: Command) -> ServiceCall | None:
         """The action for one command, or None for a notification with no target."""
@@ -108,6 +112,7 @@ class Sender:
 
     async def _send_one(self, command: Command, dry_run: bool) -> None:
         now = dt_util.now()
+        routine = isinstance(command, SetCircuitLimit) and command.routine
         try:
             call = self.call_for(command)
         except (HomeAssistantError, LookupError) as error:
@@ -120,7 +125,7 @@ class Sender:
         if (call.domain, call.service) in FORBIDDEN_CALLS:
             raise ForbiddenActionError(f"Headroom never calls {action} (C4)")
         if dry_run and not isinstance(command, Notify):
-            self._record(now, command.reason, action, sent=False, error="dry run")
+            self._record(now, command.reason, action, sent=False, error="dry run", routine=routine)
             return
         try:
             await self.hass.services.async_call(call.domain, call.service, call.data, blocking=True)
@@ -129,12 +134,25 @@ class Sender:
             # success on a server error; the read-back (U4) decides either way, for every type.
             self._record(now, command.reason, action, sent=False, error=repr(error))
             return
-        self._record(now, command.reason, action, sent=True)
+        self._record(now, command.reason, action, sent=True, routine=routine)
 
     def _record(
-        self, at: datetime, reason: str, action: str, *, sent: bool, error: str | None = None
+        self,
+        at: datetime,
+        reason: str,
+        action: str,
+        *,
+        sent: bool,
+        error: str | None = None,
+        routine: bool = False,
     ) -> None:
-        self.log.append(LogEntry(at, reason, action, sent, error))
+        entry = LogEntry(at, reason, action, sent, error)
+        if routine and error in (None, "dry run"):
+            # N4: a renewal every 10 minutes would leave room in the log for 16 hours only.
+            self.last_renewal = entry
+            _LOGGER.debug("%s", reason)
+            return
+        self.log.append(entry)
         if error and error != "dry run":
             _LOGGER.warning("%s (%s failed: %s)", reason, action, error)
         elif error == "dry run":

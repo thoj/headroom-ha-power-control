@@ -339,7 +339,7 @@ A Home Assistant card is a small JavaScript element that receives its settings a
 - **N1 (must)** All logic runs inside Home Assistant. The addon has no cloud service of its own.
 - **N2 (must)** A reduction command is sent within 15 seconds of the meter value that showed the projection over budget.
 - **N3 (must)** Hourly totals, month peaks, shed loads, stored thermostat targets, assumed charge levels and overrides survive a restart. Control resumes within one cycle.
-- **N4 (must)** Every action is logged with its reason in plain words. Example: "Garage reduced from 16 A to 10 A: projected 5.3 kWh against a budget of 5.0". A safety-net renewal that changes nothing is logged but does not become the last action, which would otherwise show it every few minutes.
+- **N4 (must)** Every action is logged with its reason in plain words. Example: "Garage reduced from 16 A to 10 A: projected 5.3 kWh against a budget of 5.0". A safety-net renewal that changes nothing does not become the last action, which would otherwise show it every few minutes, and once sent it is not added to the reason log either, where one every 10 minutes would push the real actions out: only the latest is kept, in the diagnostics. A renewal that fails is logged like any other action. Seen on the real home, 2026-12-22: renewals filled the 100 entries kept, so the log reached back about 14 hours.
 - **N5 (must)** The control logic is separate from the Home Assistant code, so it can be tested against recorded meter data.
 - **N6 (must)** The addon works with at least 4 chargers, 20 loads and 20 thermostats.
 - **N7 (should)** The UI is available in English and Norwegian.

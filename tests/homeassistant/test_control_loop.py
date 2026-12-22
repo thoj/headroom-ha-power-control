@@ -409,6 +409,36 @@ async def test_U4_a_failed_easee_call_is_logged_and_the_loop_goes_on(
     assert entry.state is ConfigEntryState.LOADED
 
 
+async def test_N4_a_routine_renewal_is_kept_out_of_the_reason_log_unless_it_fails(
+    hass: HomeAssistant, meter: dict[str, str], easee_calls: Calls, freezer: FrozenDateTimeFactory
+) -> None:
+    """The real home, 2026-12-22: a renewal every 10 minutes filled the 100 entries kept."""
+    from homeassistant.core import ServiceCall
+
+    from custom_components.headroom.core import SetCircuitLimit
+
+    entry = await _garage(hass, meter, freezer)
+    sender = entry.runtime_data.sender
+    garage = next(iter(entry.runtime_data.chargers))
+    before = list(sender.log)
+    for n in range(3):
+        renew = SetCircuitLimit("c1", garage, (20, 20, 20), 15, f"renewed {n}", routine=True)
+        await sender.send([renew], dry_run=False)
+    assert list(sender.log) == before
+    assert sender.last_renewal is not None and sender.last_renewal.reason == "renewed 2"
+    assert sum(s == "set_circuit_dynamic_limit" for s, _ in easee_calls) >= 3  # still sent
+    await sender.send([SetCircuitLimit("c1", garage, (16, 16, 16), 15, "changed")], False)
+    assert sender.log[-1].reason == "changed"  # a change is an action like any other
+
+    async def refuse(call: ServiceCall) -> None:
+        raise AttributeError("no answer")
+
+    hass.services.async_register("easee", "set_circuit_dynamic_limit", refuse)
+    failing = SetCircuitLimit("c1", garage, (16, 16, 16), 15, "renewal failed", routine=True)
+    await sender.send([failing], dry_run=False)
+    assert sender.log[-1].reason == "renewal failed" and not sender.log[-1].sent
+
+
 async def test_E1_settings_that_do_not_fit_together_stop_the_setup_with_the_cores_words(
     hass: HomeAssistant, meter: dict[str, str]
 ) -> None:

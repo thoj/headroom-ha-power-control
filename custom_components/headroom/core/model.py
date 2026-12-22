@@ -520,8 +520,8 @@ class SetCircuitLimit:
     """Set the circuit dynamic limit per phase, through one charger on the circuit (U6, C8).
 
     ``ttl_minutes`` 0 means no expiry. Phases 2 and 3 at 0 A put the circuit on 1 phase.
-    ``routine`` marks a renewal that changes nothing: it is logged, but is not the last action
-    (N4).
+    ``routine`` marks a renewal that changes nothing: it is not the last action, and once sent
+    it is kept apart from the reason log (N4).
     """
 
     circuit_id: str

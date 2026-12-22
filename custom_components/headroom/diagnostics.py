@@ -78,6 +78,7 @@ async def async_get_config_entry_diagnostics(
         "config_error": runtime.config_error,
         "status": None if status is None else _plain(asdict(status)),
         "reason_log": [e.to_dict() for e in reversed(runtime.sender.log)],
+        "last_renewal": None if (r := runtime.sender.last_renewal) is None else r.to_dict(),
         "limit_changes_by_others": {
             names.get(cid, cid): [c.to_dict() for c in cs.limit_changes]
             for cid, cs in runtime.state.chargers.items()

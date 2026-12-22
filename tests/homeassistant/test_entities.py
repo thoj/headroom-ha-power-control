@@ -315,6 +315,7 @@ async def test_O12_N4_diagnostics_hold_the_reason_log_and_the_limit_changes_by_o
     entry = await _home(hass, meter, freezer)
     data = await async_get_config_entry_diagnostics(hass, entry)
     assert data["reason_log"][0]["reason"]
+    assert "last_renewal" in data
     assert data["chargers"]["Garage"]["serial"] == "EH000001"
     assert data["chargers"]["Garage"]["entities_found"]["dynamic_limit"] == (
         "sensor.garage_dynamic_charger_limit"

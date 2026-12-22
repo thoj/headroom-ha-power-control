@@ -253,12 +253,15 @@ cards:
 
 Every action is logged with its reason, for example "Garage reduced from 16 A to 10 A:
 projected 5.3 kWh against a budget of 5.0". The **last action** entity shows the latest, with
-the last ten in its attributes.
+the last ten in its attributes. The circuit limit renewed every 10 minutes, which changes
+nothing, is left out of the log; the diagnostics show when it was last renewed, and a renewal
+that fails is logged.
 
 When something looks wrong, open the Headroom integration, **⋮ > Download diagnostics**, and
 send the file. It holds the settings, the entities Headroom found for each charger, the last
-status, the reason log, and per charger every limit change Headroom did not make, with the
-time and what Headroom had sent. That last list shows another service changing the limits.
+status, the reason log (the last 100 actions), the last circuit limit renewal, and per charger
+every limit change Headroom did not make, with the time and what Headroom had sent.
+That last list shows another service changing the limits.
 
 ## When something goes wrong
 
